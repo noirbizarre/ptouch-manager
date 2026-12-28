@@ -1,0 +1,152 @@
+//! The serialized form of a label, as JSON.
+//!
+//! `format_version` is raised when an older application would misread a label:
+//! a removed or reinterpreted field, or a new kind of object. An application
+//! reads its own version and the older ones, and refuses newer ones rather than
+//! dropping what it does not know.
+
+use std::collections::HashSet;
+
+use miette::Diagnostic;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use super::Document;
+
+const FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Error, Diagnostic)]
+pub(crate) enum FormatError {
+    #[error(
+        "the label was saved in format {found}, newer than the format {FORMAT_VERSION} read here"
+    )]
+    #[diagnostic(
+        code(ptouch_manager::document::newer_format),
+        help("Update P-Touch Manager, then open the label again.")
+    )]
+    Newer { found: u32 },
+
+    #[error("this is not a readable label: {0}")]
+    #[diagnostic(
+        code(ptouch_manager::document::malformed),
+        help("Check that the file is a label saved by P-Touch Manager and is complete.")
+    )]
+    Malformed(#[from] serde_json::Error),
+
+    #[error("two objects of the label share the id {0}")]
+    #[diagnostic(
+        code(ptouch_manager::document::duplicate_id),
+        help("Give each object of the file its own id.")
+    )]
+    DuplicateId(u64),
+}
+
+/// Read first, because the rest of a newer format may not parse at all.
+#[derive(Deserialize)]
+struct Header {
+    format_version: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct File<D> {
+    format_version: u32,
+    #[serde(flatten)]
+    document: D,
+}
+
+impl Document {
+    pub(crate) fn to_json(&self) -> Result<String, FormatError> {
+        Ok(serde_json::to_string_pretty(&File {
+            format_version: FORMAT_VERSION,
+            document: self,
+        })?)
+    }
+
+    /// Read a label. Its geometry is not judged here: see
+    /// [`Document::validate`], so that a flawed label can be opened and fixed.
+    pub(crate) fn from_json(json: &str) -> Result<Self, FormatError> {
+        let Header { format_version } = serde_json::from_str(json)?;
+        if format_version > FORMAT_VERSION {
+            return Err(FormatError::Newer {
+                found: format_version,
+            });
+        }
+        let File { document, .. } = serde_json::from_str::<File<Self>>(json)?;
+        let mut ids = HashSet::new();
+        if let Some(object) = document.objects().iter().find(|o| !ids.insert(o.id())) {
+            return Err(FormatError::DuplicateId(object.id().0));
+        }
+        Ok(document)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::tests::{mm, rect, text};
+    use crate::document::{Content, Image, Length, Orientation, Rotation};
+
+    fn label() -> Document {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.orientation = Orientation::Vertical;
+        document.margins.left = mm(1.5);
+        let id = document.add(rect(1.0, 2.0, 8.0, 4.0), text("Port 1"));
+        document.object_mut(id).expect("it exists").rotation = Rotation::from(90);
+        document.add(
+            rect(1.0, 8.0, 8.0, 8.0),
+            Content::Image(Image {
+                data: vec![0, 1, 254, 255],
+            }),
+        );
+        document
+    }
+
+    #[test]
+    fn a_label_is_read_back_as_it_was_written() {
+        let json = label().to_json().expect("serializable");
+
+        assert_eq!(Document::from_json(&json).expect("readable"), label());
+    }
+
+    #[test]
+    fn lengths_are_written_as_micrometres_and_images_as_base64() {
+        let json = label().to_json().expect("serializable");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+
+        assert_eq!(value["format_version"], 1);
+        assert_eq!(value["length"], Length::from_mm(50.0).um());
+        assert_eq!(value["objects"][1]["content"]["type"], "image");
+        assert_eq!(value["objects"][1]["content"]["data"], "AAH+/w==");
+    }
+
+    #[test]
+    fn a_label_from_a_newer_application_is_refused() {
+        let json = r#"{"format_version": 2, "something": "new"}"#;
+
+        assert!(matches!(
+            Document::from_json(json),
+            Err(FormatError::Newer { found: 2 })
+        ));
+    }
+
+    #[test]
+    fn a_truncated_file_is_refused() {
+        assert!(matches!(
+            Document::from_json(r#"{"format_version": 1, "width": "#),
+            Err(FormatError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn a_file_with_a_repeated_id_is_refused() {
+        let json = label()
+            .to_json()
+            .expect("serializable")
+            .replace("\"id\": 2", "\"id\": 1");
+
+        assert!(matches!(
+            Document::from_json(&json),
+            Err(FormatError::DuplicateId(1))
+        ));
+    }
+}

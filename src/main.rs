@@ -9,6 +9,7 @@ use clap::Parser;
 use miette::MietteHandlerOpts;
 
 mod cli;
+mod document;
 mod error;
 mod printer;
 mod ui;

@@ -1,6 +1,8 @@
 //! The main window: header bar, empty state, editor areas and how they adapt
 //! to the window width.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
@@ -8,9 +10,17 @@ use adw::{gio, glib, gtk};
 
 use super::printers::Controller;
 use super::{canvas, inspector, palette};
+use crate::document::{Document, Length, Media};
 use crate::printer::{Backend, Printers, State};
 
 const APP_NAME: &str = "P-Touch Manager";
+
+/// The tape and length of a new label when no printer reports a tape.
+const DEFAULT_TAPE_MM: u8 = 12;
+const DEFAULT_LENGTH: Length = Length::from_um(50_000);
+
+/// The label being edited, if any.
+type OpenLabel = Rc<RefCell<Option<Document>>>;
 
 /// The window and the widgets whose state changes while it is open. Returning
 /// them spares the tests a search through the widget tree.
@@ -26,6 +36,8 @@ pub(super) struct Editor {
     inspector_button: gtk::ToggleButton,
     banner: adw::Banner,
     printers: Controller,
+    label: OpenLabel,
+    size: adw::ActionRow,
 }
 
 pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor {
@@ -45,9 +57,10 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     areas.append(&palette);
     areas.append(&canvas::build());
 
+    let (inspector, size) = inspector::build(&printers);
     let split = adw::OverlaySplitView::builder()
         .content(&areas)
-        .sidebar(&inspector::build(&printers))
+        .sidebar(&inspector)
         .sidebar_position(gtk::PackType::End)
         .build();
     // Both directions: a swipe or Escape also closes the sidebar, and the
@@ -102,7 +115,9 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     );
     window.add_breakpoint(narrow);
 
+    let label = OpenLabel::default();
     add_actions(&window, &pages, &split, &title, &inspector_button);
+    add_new_label_action(&window, &printers, &label, &size);
     add_printer_actions(&window, &printers);
     show_printer(&printers, &title, &banner);
     Editor {
@@ -115,7 +130,54 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         inspector_button,
         banner,
         printers,
+        label,
+        size,
     }
+}
+
+/// A new label takes the width of the tape in the selected printer.
+fn new_label(printers: &Printers) -> Document {
+    let installed = match printers.selected().map(|printer| &printer.state) {
+        Some(State::Ready(details)) => details.tape.as_ref(),
+        _ => None,
+    };
+    let media = installed
+        .and_then(|tape| Media::tze(tape.width_mm))
+        .or_else(|| Media::tze(DEFAULT_TAPE_MM));
+    match media {
+        Some(media) => Document::for_media(&media, DEFAULT_LENGTH),
+        // Only reachable if the default tape left the table of ptouch-core,
+        // which a test notices.
+        None => Document::new(Length::from_mm(f64::from(DEFAULT_TAPE_MM)), DEFAULT_LENGTH),
+    }
+}
+
+fn add_new_label_action(
+    window: &adw::ApplicationWindow,
+    printers: &Controller,
+    label: &OpenLabel,
+    size: &adw::ActionRow,
+) {
+    // A second handler on the action that opens the editor.
+    let Some(new) = window
+        .lookup_action("new")
+        .and_downcast::<gio::SimpleAction>()
+    else {
+        return;
+    };
+    new.connect_activate(glib::clone!(
+        #[strong]
+        printers,
+        #[strong]
+        label,
+        #[weak]
+        size,
+        move |_, _| {
+            let document = new_label(&printers.store.snapshot());
+            size.set_subtitle(&format!("{} × {}", document.width, document.length));
+            label.replace(Some(document));
+        }
+    ));
 }
 
 fn add_printer_actions(window: &adw::ApplicationWindow, printers: &Controller) {
@@ -360,6 +422,40 @@ mod tests {
         assert_eq!(open.0.title.title(), "Untitled Label");
         assert!(open.0.inspector_button.is_visible());
         assert!(open.enabled("toggle-inspector"));
+    }
+
+    #[rstest]
+    #[case::the_installed_tape(Some(24), "24 mm × 50 mm")]
+    #[case::the_narrowest_tape(Some(4), "3.5 mm × 50 mm")]
+    #[case::no_tape(None, "12 mm × 50 mm")]
+    #[case::an_unknown_tape(Some(15), "12 mm × 50 mm")]
+    #[gtk::test]
+    fn a_new_label_takes_the_width_of_the_tape(#[case] tape: Option<u8>, #[case] size: &str) {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        printers.reply(Ok(Details {
+            tape: tape.map(|width_mm| Tape {
+                width_mm,
+                kind: "Laminated".into(),
+            }),
+        }));
+        let open = Open::with(1000, 640, printers);
+        open.shows("PT-E560BT · Ready");
+
+        open.activate("new");
+
+        assert_eq!(open.0.size.subtitle().as_deref(), Some(size));
+        assert!(open.0.label.borrow().is_some());
+    }
+
+    #[gtk::test]
+    fn a_new_label_without_a_printer_is_for_12_mm_tape() {
+        let open = Open::new();
+        assert!(open.0.label.borrow().is_none());
+
+        open.activate("new");
+
+        assert_eq!(open.0.size.subtitle().as_deref(), Some("12 mm × 50 mm"));
     }
 
     #[gtk::test]

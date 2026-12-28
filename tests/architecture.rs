@@ -13,6 +13,8 @@ const USB: &[&str] = &["rusb::", "PtouchDevice"];
 #[rstest]
 #[case::printers_know_nothing_of_the_interface("printer", TOOLKIT)]
 #[case::the_views_never_touch_usb("ui", USB)]
+#[case::labels_know_nothing_of_the_interface("document", TOOLKIT)]
+#[case::labels_know_nothing_of_usb("document", USB)]
 fn a_module_respects_its_boundary(#[case] module: &str, #[case] forbidden: &[&str]) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src")

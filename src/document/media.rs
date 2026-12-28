@@ -1,0 +1,70 @@
+//! The tape a label is printed on. It constrains a label without being part of
+//! it: the same label can be checked against another tape or printer.
+
+use super::Length;
+
+/// The print head resolution of the PT-E560BT and most P-touch models.
+const DEFAULT_DPI: u16 = 180;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Media {
+    /// The width of the tape itself.
+    pub(crate) width: Length,
+    /// How much of the width the print head reaches, centred on the tape.
+    pub(crate) printable_dots: u32,
+    pub(crate) dpi: u16,
+}
+
+impl Media {
+    /// A TZe tape, by the width a printer reports for it, or `None` when that
+    /// width does not exist.
+    pub(crate) fn tze(reported_mm: u8) -> Option<Self> {
+        let tape = ptouch_core::tape::find_tape(reported_mm, DEFAULT_DPI)?;
+        Some(Self {
+            // Printers report 3.5 mm tape as 4.
+            width: match reported_mm {
+                4 => Length::from_um(3_500),
+                mm => Length::from_mm(f64::from(mm)),
+            },
+            printable_dots: u32::from(tape.pixels),
+            dpi: DEFAULT_DPI,
+        })
+    }
+
+    pub(crate) fn printable(&self) -> Length {
+        Length::from_dots(self.printable_dots, self.dpi)
+    }
+
+    /// The unprinted band along each edge of the tape.
+    pub(crate) fn edge(&self) -> Length {
+        (self.width - self.printable()).half()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case(4, 3_500, 24)]
+    #[case(12, 12_000, 76)]
+    #[case(24, 24_000, 128)]
+    fn a_tape_has_a_width_and_a_narrower_print_area(
+        #[case] reported: u8,
+        #[case] width: i64,
+        #[case] dots: u32,
+    ) {
+        let media = Media::tze(reported).expect("a known tape");
+
+        assert_eq!(media.width.um(), width);
+        assert_eq!(media.printable_dots, dots);
+        assert!(media.edge() > Length::ZERO);
+    }
+
+    #[test]
+    fn an_unknown_width_is_not_a_tape() {
+        assert_eq!(Media::tze(15), None);
+    }
+}
