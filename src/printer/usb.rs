@@ -162,9 +162,67 @@ fn problem(error: PtouchError) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    use ptouch_core::PrinterStatus;
     use rstest::rstest;
 
     use super::*;
+
+    /// The reply of a printer with these bytes set in an otherwise empty status.
+    fn info(bytes: &[(usize, u8)]) -> PrinterInfo {
+        let mut packet = [0; 32];
+        for &(index, value) in bytes {
+            packet[index] = value;
+        }
+        PrinterInfo {
+            model_name: "PT-E560BT",
+            dpi: 180,
+            raster_width_px: 128,
+            flags: DeviceFlags::NONE,
+            supports_chain: false,
+            supports_precut: false,
+            status: PrinterStatus::from_bytes(&packet),
+            tape_width_px: None,
+            tape: None,
+        }
+    }
+
+    #[test]
+    fn the_installed_tape_is_read_from_the_status() {
+        // Byte 10 is the width in millimetres, byte 11 the media type.
+        let tape = details(info(&[(10, 12), (11, 0x01)]))
+            .expect("a healthy printer")
+            .tape
+            .expect("a tape");
+
+        assert_eq!(tape.width_mm, 12);
+        assert!(!tape.kind.is_empty());
+    }
+
+    #[test]
+    fn a_printer_without_a_cassette_reports_no_tape() {
+        assert_eq!(details(info(&[])), Ok(Details::default()));
+    }
+
+    #[test]
+    fn a_silent_printer_reports_no_tape() {
+        let silent = PrinterInfo {
+            status: None,
+            ..info(&[])
+        };
+
+        assert_eq!(details(silent), Ok(Details::default()));
+    }
+
+    #[test]
+    fn an_error_bit_becomes_the_problem_the_printer_reports() {
+        // Bit 0 of byte 8 means that there is no media.
+        assert_eq!(
+            details(info(&[(8, 0x01)])),
+            Err(Problem::Reported {
+                message: "No media".into()
+            })
+        );
+    }
 
     #[rstest]
     #[case::a_supported_model(0x2203, None, Some(("PT-E560BT", None)))]
