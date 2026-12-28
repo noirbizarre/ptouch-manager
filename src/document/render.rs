@@ -14,7 +14,7 @@ use ptouch_render::styled_text::{StyleSpan, TextStyle};
 use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRenderer};
 use thiserror::Error;
 
-use super::{Align, Content, Document, Issue, Length, Media, Object, Orientation, Text};
+use super::{Align, Content, Document, Issue, Length, Media, Object, Orientation, Rect, Text};
 
 #[derive(Debug, Error, Diagnostic)]
 pub(crate) enum RenderError {
@@ -63,6 +63,29 @@ impl Document {
             }
         }
         Ok(label)
+    }
+
+    /// One object alone and upright, filling a box of `width` by `height`: what
+    /// the canvas draws, with the engine that prints.
+    pub(crate) fn render_content(
+        content: &Content,
+        width: Length,
+        height: Length,
+        dpi: u16,
+        renderer: &mut TextRenderer,
+    ) -> Result<LabelBitmap, RenderError> {
+        // A label of exactly that size, whose print area is all of it.
+        let mut label = Self::new(height, width);
+        label.add(
+            Rect::new(Length::ZERO, Length::ZERO, width, height),
+            content.clone(),
+        );
+        let media = Media {
+            width: height,
+            printable_dots: height.dots(dpi).max(1) as u32,
+            dpi,
+        };
+        label.render(&media, renderer)
     }
 
     pub(crate) fn to_ptouch(&self, media: &Media) -> LabelDocument {
@@ -138,7 +161,7 @@ fn content(content: &Content) -> ObjectContent {
         },
         Content::Image(image) => ObjectContent::Image {
             path: None,
-            image_data: image.data.clone(),
+            image_data: image.data.to_vec(),
             bitmap: None,
             // A transparent logo must not blank what is behind it.
             preserve_alpha: true,
@@ -171,19 +194,23 @@ fn styles(text: &Text) -> Vec<StyleSpan> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use ptouch_render::bitmap::LabelBitmap;
     use rstest::rstest;
 
     use super::*;
     use crate::document::tests::{mm, rect, text};
-    use crate::document::{FontSize, Image, Rect, Rotation};
+    use crate::document::{FontSize, Image, Rotation};
 
     /// A black square as SVG: no fixture file, and no font to depend on.
     fn black_square() -> Content {
         Content::Image(Image {
-            data: br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+            data: Arc::new(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
                 <rect width="64" height="64" fill="black"/></svg>"#
-                .to_vec(),
+                    .to_vec(),
+            ),
         })
     }
 
@@ -344,12 +371,27 @@ mod tests {
     }
 
     #[test]
+    fn one_object_alone_fills_its_box() {
+        let bitmap = Document::render_content(
+            &black_square(),
+            mm(5.0),
+            mm(5.0),
+            360,
+            &mut TextRenderer::new(),
+        )
+        .expect("renders");
+
+        assert_eq!((bitmap.width(), bitmap.height()), (71, 71));
+        assert_eq!(ink(&bitmap), Some([0, 0, 71, 71]));
+    }
+
+    #[test]
     fn a_broken_image_is_reported_by_the_engine() {
         let mut document = Document::new(mm(12.0), mm(50.0));
         document.add(
             frame(10, 10, 20, 20),
             Content::Image(Image {
-                data: b"not an image".to_vec(),
+                data: Arc::new(b"not an image".to_vec()),
             }),
         );
 

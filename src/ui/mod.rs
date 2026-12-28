@@ -28,13 +28,20 @@ pub(crate) const APP_ID: &str = "io.github.noirbizarre.PtouchManager";
 
 /// Keyboard shortcuts, by action name. `F10` is absent because GTK binds it to
 /// the primary menu button by itself.
-const ACCELERATORS: &[(&str, &str)] = &[
-    ("win.new", "<Control>n"),
-    ("win.print", "<Control>p"),
-    ("win.toggle-inspector", "F9"),
-    ("win.refresh-printers", "F5"),
-    ("window.close", "<Control>w"),
-    ("app.quit", "<Control>q"),
+const ACCELERATORS: &[(&str, &[&str])] = &[
+    ("win.new", &["<Control>n"]),
+    ("win.print", &["<Control>p"]),
+    ("win.toggle-inspector", &["F9"]),
+    ("win.refresh-printers", &["F5"]),
+    // The plus sign needs Shift on many keyboards, so the equal key counts too.
+    (
+        "win.zoom-in",
+        &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+    ),
+    ("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]),
+    ("win.zoom-fit", &["<Control>0", "<Control>KP_0"]),
+    ("window.close", &["<Control>w"]),
+    ("app.quit", &["<Control>q"]),
 ];
 
 /// Present the main window, creating it on first activation.
@@ -57,8 +64,8 @@ fn activate_with(app: &adw::Application, backend: Arc<dyn Backend>) {
         move |_, _| app.quit()
     ));
     app.add_action(&quit);
-    for (action, accelerator) in ACCELERATORS {
-        app.set_accels_for_action(action, &[accelerator]);
+    for (action, accelerators) in ACCELERATORS {
+        app.set_accels_for_action(action, accelerators);
     }
 
     window::build(app, backend).window.present();
@@ -85,8 +92,8 @@ mod tests {
         activate_with(&app, test_support::FakePrinters::default());
 
         assert_eq!(app.windows().len(), 1);
-        for (action, accelerator) in ACCELERATORS {
-            assert_eq!(app.accels_for_action(action), [*accelerator], "{action}");
+        for (action, accelerators) in ACCELERATORS {
+            assert_eq!(app.accels_for_action(action), *accelerators, "{action}");
         }
         app.windows()[0].destroy();
     }
@@ -94,8 +101,10 @@ mod tests {
     #[test]
     fn no_two_actions_share_a_shortcut() {
         let mut seen = HashSet::new();
-        for (action, accelerator) in ACCELERATORS {
-            assert!(seen.insert(accelerator), "{action} reuses {accelerator}");
+        for (action, accelerators) in ACCELERATORS {
+            for accelerator in *accelerators {
+                assert!(seen.insert(accelerator), "{action} reuses {accelerator}");
+            }
         }
     }
 }

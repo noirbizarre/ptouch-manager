@@ -1,5 +1,7 @@
 //! What a label holds: positioned texts and images.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use super::{FontSize, Length, Rotation};
@@ -97,8 +99,23 @@ pub(crate) struct Text {
 pub(crate) struct Image {
     /// The source file (PNG, JPEG, SVG...), kept in the label so that it does
     /// not depend on a path on one computer.
-    #[serde(with = "ptouch_render::base64_bytes")]
-    pub(crate) data: Vec<u8>,
+    /// Shared, because the label is copied at every change.
+    #[serde(with = "shared_base64")]
+    pub(crate) data: Arc<Vec<u8>>,
+}
+
+mod shared_base64 {
+    use std::sync::Arc;
+
+    pub(super) use ptouch_render::base64_bytes::serialize;
+    use serde::Deserializer;
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Arc<Vec<u8>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        ptouch_render::base64_bytes::deserialize(deserializer).map(Arc::new)
+    }
 }
 
 /// Shapes, barcodes and QR codes become new variants.

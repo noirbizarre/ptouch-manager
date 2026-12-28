@@ -31,6 +31,15 @@ impl Media {
         })
     }
 
+    /// The TZe tape a label of this width is designed for.
+    pub(crate) fn for_width(width: Length) -> Option<Self> {
+        // 3.5 mm rounds to the 4 that printers report.
+        u8::try_from((width.um() + 500) / 1_000)
+            .ok()
+            .and_then(Self::tze)
+            .filter(|media| media.width == width)
+    }
+
     pub(crate) fn printable(&self) -> Length {
         Length::from_dots(self.printable_dots, self.dpi)
     }
@@ -61,6 +70,15 @@ mod tests {
         assert_eq!(media.width.um(), width);
         assert_eq!(media.printable_dots, dots);
         assert!(media.edge() > Length::ZERO);
+    }
+
+    #[rstest]
+    #[case(3_500, true)]
+    #[case(12_000, true)]
+    #[case(11_600, false)]
+    #[case(-1, false)]
+    fn a_tape_is_found_by_its_exact_width(#[case] um: i64, #[case] found: bool) {
+        assert_eq!(Media::for_width(Length::from_um(um)).is_some(), found);
     }
 
     #[test]

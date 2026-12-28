@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adw::{gio, glib};
 
 use super::store::Store;
-use crate::printer::{Backend, PrinterId, Problem, Query};
+use crate::printer::{Backend, PrinterId, Printers, Problem, Query};
 
 /// What calls for a new scan.
 enum Scan {
@@ -17,7 +17,7 @@ enum Scan {
 
 #[derive(Clone)]
 pub(super) struct Controller {
-    pub(super) store: Store,
+    pub(super) store: Store<Printers>,
     backend: Arc<dyn Backend>,
     scans: async_channel::Sender<Scan>,
 }

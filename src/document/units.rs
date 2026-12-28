@@ -56,6 +56,11 @@ impl Length {
         (self.0 as f64 * f64::from(dpi) / MICROMETRES_PER_INCH).round() as i64
     }
 
+    /// To the nearest tenth of a millimetre, for showing to the user.
+    pub(crate) fn rounded(self) -> Self {
+        Self::from_mm((self.mm() * 10.0).round() / 10.0)
+    }
+
     pub(crate) fn half(self) -> Self {
         Self(self.0 / 2)
     }
@@ -151,6 +156,14 @@ mod tests {
     fn printer_dots_convert_at_180_dpi(#[case] dots: u32, #[case] um: i64) {
         assert_eq!(Length::from_dots(dots, 180).um(), um);
         assert_eq!(Length::from_um(um).dots(180), i64::from(dots));
+    }
+
+    #[rstest]
+    #[case(10_724, "10.7 mm")]
+    #[case(638, "0.6 mm")]
+    #[case(-2_071, "-2.1 mm")]
+    fn a_length_is_shown_to_the_tenth(#[case] um: i64, #[case] shown: &str) {
+        assert_eq!(Length::from_um(um).rounded().to_string(), shown);
     }
 
     #[test]

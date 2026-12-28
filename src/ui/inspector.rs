@@ -5,20 +5,83 @@ use std::cell::RefCell;
 use adw::prelude::*;
 use adw::{glib, gtk};
 
+use super::canvas;
 use super::printers::Controller;
+use super::store::Store;
+use crate::editor::Editor;
 use crate::printer::{Printer, Printers, State};
 
-/// The page, and the row the window fills with the size of the open label.
-pub(super) fn build(controller: &Controller) -> (adw::PreferencesPage, adw::ActionRow) {
+/// The page and the rows that follow the editor, for the tests to read.
+// Only `page` is used outside the tests.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(super) struct Inspector {
+    pub(super) page: adw::PreferencesPage,
+    pub(super) label_size: adw::ActionRow,
+    pub(super) selection: adw::PreferencesGroup,
+    pub(super) kind: adw::ActionRow,
+    pub(super) position: adw::ActionRow,
+    pub(super) size: adw::ActionRow,
+}
+
+pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspector {
     let label = adw::PreferencesGroup::builder().title("Label").build();
+    let label_size = row("Size", "");
+    label.add(&label_size);
+
+    let selection = adw::PreferencesGroup::builder().title("Selection").build();
+    let kind = row("Type", "");
+    let position = row("Position", "");
     let size = row("Size", "");
-    label.add(&size);
+    for row in [&kind, &position, &size] {
+        selection.add(row);
+    }
+
+    editor.subscribe(glib::clone!(
+        #[weak]
+        label_size,
+        #[weak]
+        selection,
+        #[weak]
+        kind,
+        #[weak]
+        position,
+        #[weak]
+        size,
+        move |editor| {
+            if let Some(document) = editor.document() {
+                label_size.set_subtitle(&format!("{} × {}", document.width, document.length));
+            }
+            let object = editor.selected();
+            selection.set_visible(object.is_some());
+            let Some(object) = object else { return };
+            let frame = object.frame;
+            kind.set_subtitle(canvas::kind(object));
+            position.set_subtitle(&format!(
+                "Left {}, top {}",
+                frame.x.rounded(),
+                frame.y.rounded()
+            ));
+            size.set_subtitle(&format!(
+                "{} × {}",
+                frame.width.rounded(),
+                frame.height.rounded()
+            ));
+        }
+    ));
 
     let page = adw::PreferencesPage::new();
     page.add(&label);
+    page.add(&selection);
     page.add(&printer_list(controller));
     page.add(&details(controller));
-    (page, size)
+    Inspector {
+        page,
+        label_size,
+        selection,
+        kind,
+        position,
+        size,
+    }
 }
 
 /// One radio row per printer.

@@ -82,6 +82,8 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::document::tests::{mm, rect, text};
     use crate::document::{Content, Image, Length, Orientation, Rotation};
@@ -95,7 +97,7 @@ mod tests {
         document.add(
             rect(1.0, 8.0, 8.0, 8.0),
             Content::Image(Image {
-                data: vec![0, 1, 254, 255],
+                data: Arc::new(vec![0, 1, 254, 255]),
             }),
         );
         document
