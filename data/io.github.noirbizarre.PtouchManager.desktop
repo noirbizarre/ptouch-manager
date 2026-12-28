@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=P-Touch Manager
+Comment=GTK4/LibAdwaita UI for Brother P-Touch printers
+Exec=ptouch-manager
+Icon=printer
+Terminal=false
+Categories=GTK;Utility;Printing;
+Keywords=ptouch;brother;label;

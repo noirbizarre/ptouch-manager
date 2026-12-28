@@ -1,0 +1,153 @@
+
+name: 📦 Publish Release
+run-name: 📦 Publish Release ${{ inputs.ref || github.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Run tag or commit SHA; leave blank for a manual main rebuild
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  CARGO_NET_RETRY: "10"
+  MISE_NO_HOOKS: "1"
+  RUSTUP_MAX_RETRIES: "10"
+  RUSTFLAGS: -D warnings
+  # gh-ship runs on the version tag; main CI publishes to the rolling channel.
+  TAG: ${{ startsWith(inputs.ref || github.ref, 'refs/tags/') && github.ref_name || vars.PRERELEASE_NAME || 'development' }}
+
+jobs:
+
+  # Built natively in an Arch container rather than with `cross`: the binary links
+  # GTK4 and libadwaita dynamically, and Arch is what the AUR package targets.
+  build:
+    name: 🏗️ Build (${{ matrix.build.label }})
+    runs-on: ${{ matrix.build.runner }}
+    container: archlinux:base-devel
+    strategy:
+      fail-fast: false
+      matrix:
+        build:
+          - { label: linux-amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-latest }
+    steps:
+      # Before the checkout, which needs git.
+      - name: Install build dependencies
+        run: pacman -Syu --needed --noconfirm git rust pkgconf gtk4 libadwaita systemd-libs
+      - uses: actions/checkout@v7
+        with:
+          # Every matrix leg uses the immutable run commit, even if a tag or main moves later.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.build.target }}
+      - name: Build and stage the asset
+        env:
+          TARGET: ${{ matrix.build.target }}
+          LABEL: ${{ matrix.build.label }}
+        run: |
+          cargo build --release --locked --target "$TARGET"
+          mkdir -p dist
+          cp "target/${TARGET}/release/ptouch-manager${EXT:-}" "dist/ptouch-manager_${TAG}_${LABEL}${EXT:-}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: asset-${{ matrix.build.label }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: 🚀 Publish
+    needs: build
+    runs-on: ubuntu-latest
+    # Only uploads serialize; builds remain parallel and no partial upload is cancelled.
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.TAG }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: asset-*
+          merge-multiple: true
+          path: dist
+      # Both channels exercise the same reproducible prefix layout; Windows keeps its .exe.
+      - name: Package the Unix binaries
+        run: |
+          export LC_ALL=C
+          umask 022
+          epoch=$(git log -1 --format=%ct)
+          assets=(linux-amd64 )
+          for asset in "${assets[@]}"; do
+            name="ptouch-manager-${TAG}-${asset}"
+            root="stage/${name}"
+            put() { if [ -f "$2" ]; then install -D -m "$1" "$2" "${root}/$3"; fi; }
+            install -D -m 755 "dist/ptouch-manager_${TAG}_${asset}" "${root}/bin/ptouch-manager"
+            install -D -m 644 LICENSE "${root}/share/doc/ptouch-manager/LICENSE"
+            install -D -m 644 README.md "${root}/share/doc/ptouch-manager/README.md"
+            install -D -m 644 data/io.github.noirbizarre.PtouchManager.desktop "${root}/share/applications/io.github.noirbizarre.PtouchManager.desktop"
+            for page in stage/man/*.1; do put 644 "$page" "share/man/man1/$(basename "$page")"; done
+            put 644 stage/completions/ptouch-manager.bash "share/bash-completion/completions/ptouch-manager"
+            put 644 stage/completions/_ptouch-manager "share/zsh/site-functions/_ptouch-manager"
+            put 644 stage/completions/ptouch-manager.fish "share/fish/vendor_completions.d/ptouch-manager.fish"
+            tar -C stage --sort=name --format=gnu --mtime="@${epoch}" \
+              --owner=0 --group=0 --numeric-owner -cf - "$name" \
+              | gzip -n -9 > "dist/ptouch-manager_${TAG}_${asset}.tar.gz"
+          done
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+      - name: Ensure the prerelease exists
+        if: ${{ !startsWith(inputs.ref || github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
+              --notes 'Development build' --prerelease --latest=false
+      - name: Upload assets to the release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh release upload "$TAG" dist/* --clobber
+      - name: Update the rolling prerelease tag
+        if: ${{ !startsWith(inputs.ref || github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: >-
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}"
+          -f sha="$GITHUB_SHA" -F force=true --silent
+      - name: Finalize the prerelease
+        if: ${{ !startsWith(inputs.ref || github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh release edit "$TAG" --title "$TAG" --prerelease --draft=false --latest=false \
+            --notes "Main SHA: ${GITHUB_SHA}. CI: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
