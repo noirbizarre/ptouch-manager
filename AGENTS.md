@@ -24,6 +24,7 @@ src/
 ├── cli.rs      argument types only
 ├── ui/         the GTK4 and libadwaita interface
 │   ├── mod.rs        application activation and keyboard shortcuts
+│   ├── test_support.rs   what the widget tests share
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
 │   ├── canvas.rs     where the label is drawn (placeholder)
@@ -37,7 +38,9 @@ modules of the binary, not into a `lib.rs`.
 Commands are `GAction`s declared in `ui/window.rs`. A feature enables its action
 and connects it, and its button, menu item and shortcut follow. The window
 adapts at 720sp, where the inspector becomes an overlay, and at 500sp, where the
-palette also moves above the canvas. Check both widths after changing the layout.
+palette also moves above the canvas. The tests in `ui/window.rs` cover both
+widths: extend them when you change the layout or an action. Widget tests use
+`#[gtk::test]`, and `mise test:headless` runs them without opening windows.
 
 ## Style
 
