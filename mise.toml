@@ -63,11 +63,17 @@ outputs = [
 [tasks.test]
 description = "Run tests (accepts nextest selectors)"
 raw_args = true
+# GTK crashes now and then (SIGSEGV in its D-Bus thread) while the widget tests
+# connect to a session bus. They need none, so they are given none.
+env = { DBUS_SESSION_BUS_ADDRESS = "disabled:" }
 run = "cargo nextest run --locked"
 
 [tasks.cover]
 description = "Run tests with coverage"
 raw_args = true
+# GTK crashes now and then (SIGSEGV in its D-Bus thread) while the widget tests
+# connect to a session bus. They need none, so they are given none.
+env = { DBUS_SESSION_BUS_ADDRESS = "disabled:" }
 run = "cargo llvm-cov nextest --locked"
 
 [tasks.format]
@@ -178,3 +184,21 @@ run = [
 # Add your own tasks below this line and global tools between the tools markers.
 # Group related project tasks here; the template owns the sections above.
 # Git's 3-way merge preserves project additions across template merges.
+
+[tasks."test:headless"]
+description = "Run the tests on a virtual display, so that no window opens (accepts nextest selectors)"
+raw_args = true
+# No session bus, for the same reason as `test`.
+env = { DBUS_SESSION_BUS_ADDRESS = "disabled:" }
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+# GTK's own display server, shipped with GTK, so nothing else has to be installed.
+# It serves HTTP, so it is kept on the loopback address.
+display=$((RANDOM % 900 + 100))
+gtk4-broadwayd --address 127.0.0.1 ":$display" >/dev/null 2>&1 &
+trap 'kill $! 2>/dev/null' EXIT
+# The server creates its socket shortly after it starts.
+sleep 1
+GDK_BACKEND=broadway BROADWAY_DISPLAY=":$display" GSK_RENDERER=cairo cargo nextest run --locked "$@"
+"""

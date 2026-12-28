@@ -97,7 +97,7 @@ jobs:
       - name: Install system development packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libudev-dev
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libudev-dev xvfb xauth
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -124,7 +124,11 @@ jobs:
           LLVM_PROFILE_FILE_NAME: "%m-%b.profraw"
           # %b requires a build ID in each instrumented binary.
           RUSTFLAGS: ${{ runner.os == 'Linux' && '-C link-arg=-Wl,--build-id=sha1' || '' }}
-        run: mise run cover --profile ci --lcov --output-path lcov.info
+          # The runner has no GPU, so GTK has to draw in software.
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+        # The widget tests open windows, so they need a display server.
+        run: xvfb-run -a mise run cover --profile ci --lcov --output-path lcov.info
 
       # Debug runs need raw inputs even when a corrupt profile prevents generating lcov.info.
       - name: Upload coverage artifacts

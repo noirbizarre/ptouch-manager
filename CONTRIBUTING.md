@@ -26,6 +26,21 @@ sudo pacman -S --needed gtk4 libadwaita systemd-libs pkgconf      # Arch Linux
 sudo apt-get install libgtk-4-dev libadwaita-1-dev libudev-dev    # Debian and Ubuntu
 ```
 
+The widget tests in `src/ui/` open windows, so they need a display server:
+
+- `mise test:headless` runs the tests on GTK's own virtual display
+  (`gtk4-broadwayd`), and no window opens.
+- `mise test` uses the display of your session, so windows appear briefly.
+- CI runs them under `xvfb-run`.
+
+The mise tasks run the tests without a D-Bus session bus. With one, GTK
+occasionally crashes with `SIGSEGV` while it starts. A plain `cargo test` or
+`cargo nextest run` can hit that crash: prefix it with
+`DBUS_SESSION_BUS_ADDRESS=disabled:`.
+
+Write a widget test with `#[gtk::test]`, not `#[test]`: GTK may only be used
+from one thread, and `cargo test` otherwise gives each test its own.
+
 Release binaries and pull request builds are built natively in an
 `archlinux:base-devel` container, not with `cross`, because the binary links
 GTK4 and libadwaita dynamically. These workflows differ from the template.

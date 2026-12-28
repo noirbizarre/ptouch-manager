@@ -7,6 +7,8 @@
 mod canvas;
 mod inspector;
 mod palette;
+#[cfg(test)]
+mod test_support;
 mod window;
 
 use adw::glib;
@@ -47,18 +49,34 @@ pub(crate) fn activate(app: &adw::Application) {
         app.set_accels_for_action(action, &[accelerator]);
     }
 
-    window::build(app).present();
+    window::build(app).window.present();
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
+    use adw::gtk;
+
     use super::*;
 
     #[test]
     fn the_application_id_is_valid() {
         assert!(adw::gio::Application::id_is_valid(APP_ID));
+    }
+
+    #[gtk::test]
+    fn a_second_launch_reuses_the_window() {
+        let app = test_support::application();
+
+        activate(&app);
+        activate(&app);
+
+        assert_eq!(app.windows().len(), 1);
+        for (action, accelerator) in ACCELERATORS {
+            assert_eq!(app.accels_for_action(action), [*accelerator], "{action}");
+        }
+        app.windows()[0].destroy();
     }
 
     #[test]
