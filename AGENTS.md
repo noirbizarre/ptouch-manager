@@ -14,7 +14,7 @@ is why the project is licensed GPL-3.0-or-later.
 Each of these should be enforced by a hook or a test. An invariant nothing
 checks is a comment, and it will be violated.
 
-1. **`printer/` and `document/` use no GTK** — enforced by `tests/architecture.rs`.
+1. **`printer/`, `document/` and `editor/` use no GTK** — enforced by `tests/architecture.rs`.
 2. **`ui/` never touches USB: it goes through `printer::Backend`** — enforced by
    `tests/architecture.rs`.
 3. **Tests use no real printer** — widget tests pass `FakePrinters` as the backend.
@@ -35,6 +35,10 @@ src/
 │   ├── validate.rs   what is wrong with a label and what to do
 │   ├── format.rs     the serialized form and its version
 │   └── render.rs     translation to `ptouch-render`
+├── editor/     the state of the editor, without GTK
+│   ├── mod.rs        selection and the commands on objects
+│   ├── view.rs       zoom and screen-to-label conversion
+│   └── drag.rs       what is under the pointer, moving and resizing
 ├── printer/    printers, without GTK
 │   ├── mod.rs        the types and the `Backend` trait
 │   ├── state.rs      which printer is selected and what each one is doing
@@ -45,9 +49,9 @@ src/
 │   ├── test_support.rs   what the widget tests share
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
-│   ├── canvas.rs     where the label is drawn (placeholder)
+│   ├── canvas.rs     draws the label, takes the pointer and the keyboard
 │   ├── printers.rs   runs the blocking printer calls off the main loop
-│   ├── store.rs      holds the printers and notifies the views
+│   ├── store.rs      holds a piece of state and notifies the views
 │   └── inspector.rs  label properties and the selected printer
 └── error.rs    the binary's error type
 tests/

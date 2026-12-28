@@ -10,6 +10,7 @@ use miette::MietteHandlerOpts;
 
 mod cli;
 mod document;
+mod editor;
 mod error;
 mod printer;
 mod ui;

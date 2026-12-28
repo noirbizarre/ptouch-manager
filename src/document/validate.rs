@@ -310,7 +310,9 @@ mod tests {
         );
         let empty = document.add(
             rect(5.0, 2.0, 10.0, 4.0),
-            Content::Image(Image { data: Vec::new() }),
+            Content::Image(Image {
+                data: Default::default(),
+            }),
         );
 
         assert_eq!(
