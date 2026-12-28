@@ -53,6 +53,5 @@ package() {
 # `depends=(...)` belongs here once `namcap` on a built package says what the
 # binary actually links: a vendored dependency needs nothing declared, a
 # dynamically linked one (a system OpenSSL, for example) does.
-# systemd-libs provides libudev, which ptouch-core's libusb needs. The binary does
-# not link it until printing code calls into ptouch-core, so namcap warns for now.
+# systemd-libs provides libudev, which the vendored libusb links against.
 depends=('gtk4' 'libadwaita' 'systemd-libs')

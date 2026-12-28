@@ -10,6 +10,7 @@ use miette::MietteHandlerOpts;
 
 mod cli;
 mod error;
+mod printer;
 mod ui;
 
 use cli::Cli;

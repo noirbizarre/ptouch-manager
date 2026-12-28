@@ -1,0 +1,58 @@
+# Lets the user of the local session open Brother P-touch label printers over USB.
+# Must sort before 73-seat-late.rules, which applies the `uaccess` tag.
+# PT-D610BT
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="20e1", TAG+="uaccess"
+# PT-P710BT
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="20af", TAG+="uaccess"
+# PT-E560BT
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2203", TAG+="uaccess"
+# PT-9200DX
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2001", TAG+="uaccess"
+# PT-9200DX
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2002", TAG+="uaccess"
+# PT-2300
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2004", TAG+="uaccess"
+# PT-2420PC
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2007", TAG+="uaccess"
+# PT-9500PC
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="200f", TAG+="uaccess"
+# PT-9700PC
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="203c", TAG+="uaccess"
+# PT-2450PC
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2011", TAG+="uaccess"
+# PT-18R
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="201a", TAG+="uaccess"
+# PT-1950
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2019", TAG+="uaccess"
+# PT-2700
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="201f", TAG+="uaccess"
+# PT-1230PC
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="202c", TAG+="uaccess"
+# PT-2430PC
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="202d", TAG+="uaccess"
+# PT-2730
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2041", TAG+="uaccess"
+# PT-H500
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="205e", TAG+="uaccess"
+# PT-E500
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="205f", TAG+="uaccess"
+# PT-E550W
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2060", TAG+="uaccess"
+# PT-P700
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2061", TAG+="uaccess"
+# PT-P750W
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2062", TAG+="uaccess"
+# PT-D410
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="20df", TAG+="uaccess"
+# PT-D450
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2073", TAG+="uaccess"
+# PT-D460BT
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="20e0", TAG+="uaccess"
+# PT-D600
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2074", TAG+="uaccess"
+# PT-E310BT
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2201", TAG+="uaccess"
+# PT-E510
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="2202", TAG+="uaccess"
+# PT-E720BT
+SUBSYSTEM=="usb", ATTR{idVendor}=="04f9", ATTR{idProduct}=="224a", TAG+="uaccess"

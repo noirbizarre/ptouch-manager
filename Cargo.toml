@@ -77,6 +77,11 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 # Printer protocol. Not on crates.io (the `ptouch-rs` crate there is an unrelated
 # project), so it is pinned to a release tag of its repository.
 ptouch-core = { git = "https://github.com/vowstar/ptouch-rs", tag = "v0.21.0" }
+# USB enumeration and hotplug, which ptouch-core does not expose. Same version
+# and features as ptouch-core's, so that one libusb is built.
+rusb = { version = "0.9", features = ["vendored"] }
+# Carries the hotplug events from their thread to the GTK main loop.
+async-channel = "2"
 
 # Errors & diagnostics. `thiserror` for typed errors inside the library,
 # `miette` to render them at the binary edge.

@@ -17,8 +17,9 @@
 
 A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux,
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
-You can open a new label and see the editor layout, but you cannot edit or print
-it yet.
+It detects Brother P-touch printers on USB and shows their status and tape. You
+can open a new label and view the editor layout, but you cannot edit or print the
+label yet.
 
 ## Installation
 
@@ -39,10 +40,22 @@ ptouch-manager
 | Shortcut | Action |
 |---|---|
 | `Ctrl+N` | New label |
+| `F5` | Refresh the printers |
 | `F9` | Show or hide the properties |
 | `F10` | Open the main menu |
 | `Ctrl+W` | Close the window |
 | `Ctrl+Q` | Quit |
+
+## USB access
+
+The AUR package installs a udev rule that gives the user of the local session
+access to the printer. Reconnect the printer after installing the package. If you
+build from source, install the rule yourself:
+
+```bash
+sudo install -Dm644 data/70-ptouch-manager.rules /etc/udev/rules.d/70-ptouch-manager.rules
+sudo udevadm control --reload-rules
+```
 
 ## Contributing
 

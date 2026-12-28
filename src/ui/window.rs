@@ -1,10 +1,14 @@
 //! The main window: header bar, empty state, editor areas and how they adapt
 //! to the window width.
 
+use std::sync::Arc;
+
 use adw::prelude::*;
 use adw::{gio, glib, gtk};
 
+use super::printers::Controller;
 use super::{canvas, inspector, palette};
+use crate::printer::{Backend, Printers, State};
 
 const APP_NAME: &str = "P-Touch Manager";
 
@@ -20,10 +24,13 @@ pub(super) struct Editor {
     palette: gtk::Box,
     title: adw::WindowTitle,
     inspector_button: gtk::ToggleButton,
+    banner: adw::Banner,
+    printers: Controller,
 }
 
-pub(super) fn build(app: &adw::Application) -> Editor {
-    let title = adw::WindowTitle::new(APP_NAME, "No printer");
+pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor {
+    let printers = Controller::start(backend);
+    let title = adw::WindowTitle::new(APP_NAME, "");
     let inspector_button = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
         .tooltip_text("Properties (F9)")
@@ -40,7 +47,7 @@ pub(super) fn build(app: &adw::Application) -> Editor {
 
     let split = adw::OverlaySplitView::builder()
         .content(&areas)
-        .sidebar(&inspector::build())
+        .sidebar(&inspector::build(&printers))
         .sidebar_position(gtk::PackType::End)
         .build();
     // Both directions: a swipe or Escape also closes the sidebar, and the
@@ -57,6 +64,10 @@ pub(super) fn build(app: &adw::Application) -> Editor {
 
     let content = adw::ToolbarView::new();
     content.add_top_bar(&header);
+    // The inspector is hidden until a label is open, and in narrow windows:
+    // problems are also announced here.
+    let banner = adw::Banner::builder().use_markup(false).build();
+    content.add_top_bar(&banner);
     content.set_content(Some(&pages));
 
     let window = adw::ApplicationWindow::builder()
@@ -92,6 +103,8 @@ pub(super) fn build(app: &adw::Application) -> Editor {
     window.add_breakpoint(narrow);
 
     add_actions(&window, &pages, &split, &title, &inspector_button);
+    add_printer_actions(&window, &printers);
+    show_printer(&printers, &title, &banner);
     Editor {
         window,
         pages,
@@ -100,6 +113,47 @@ pub(super) fn build(app: &adw::Application) -> Editor {
         palette,
         title,
         inspector_button,
+        banner,
+        printers,
+    }
+}
+
+fn add_printer_actions(window: &adw::ApplicationWindow, printers: &Controller) {
+    let refresh = gio::SimpleAction::new("refresh-printers", None);
+    refresh.connect_activate(glib::clone!(
+        #[strong]
+        printers,
+        move |_, _| printers.refresh()
+    ));
+    window.add_action(&refresh);
+}
+
+/// Keep the title and the banner in step with the selected printer.
+fn show_printer(printers: &Controller, title: &adw::WindowTitle, banner: &adw::Banner) {
+    printers.store.subscribe(glib::clone!(
+        #[weak]
+        title,
+        #[weak]
+        banner,
+        move |printers| {
+            title.set_subtitle(&subtitle(printers));
+            let problem = printers.scan_problem.as_ref().or(
+                match printers.selected().map(|printer| &printer.state) {
+                    Some(State::Failed(problem)) => Some(problem),
+                    _ => None,
+                },
+            );
+            banner.set_title(&problem.map(|problem| problem.advice()).unwrap_or_default());
+            banner.set_revealed(problem.is_some());
+        }
+    ));
+}
+
+fn subtitle(printers: &Printers) -> String {
+    match printers.selected() {
+        Some(printer) => format!("{} · {}", printer.model, printer.state.summary()),
+        None if printers.list().is_empty() => "No printer".to_owned(),
+        None => "No printer selected".to_owned(),
     }
 }
 
@@ -123,6 +177,7 @@ fn header(title: &adw::WindowTitle, inspector_button: &gtk::ToggleButton) -> adw
     let menu = gio::Menu::new();
     menu.append(Some("_New Label"), Some("win.new"));
     menu.append(Some("_Properties"), Some("win.toggle-inspector"));
+    menu.append(Some("_Refresh Printers"), Some("win.refresh-printers"));
     menu.append(Some("_About P-Touch Manager"), Some("win.about"));
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
@@ -232,7 +287,8 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::ui::test_support::{application, wait_until};
+    use crate::printer::{Details, Problem, Tape};
+    use crate::ui::test_support::{FakePrinters, application, found, wait_until};
 
     /// A presented window, destroyed when the test ends, even on a failure:
     /// `cargo test` runs every widget test on the same thread.
@@ -244,7 +300,11 @@ mod tests {
         }
 
         fn sized(width: i32, height: i32) -> Self {
-            let editor = build(&application());
+            Self::with(width, height, FakePrinters::default())
+        }
+
+        fn with(width: i32, height: i32, printers: Arc<FakePrinters>) -> Self {
+            let editor = build(&application(), printers);
             editor.window.set_default_size(width, height);
             // A tiling window manager ignores the default size of a resizable
             // window, which would make the layout depend on who runs the test.
@@ -252,6 +312,10 @@ mod tests {
             editor.window.present();
             wait_until("the window is shown", || editor.window.width() > 0);
             Self(editor)
+        }
+
+        fn shows(&self, subtitle: &str) {
+            wait_until(subtitle, || self.0.title.subtitle() == subtitle);
         }
 
         fn activate(&self, action: &str) {
@@ -279,7 +343,8 @@ mod tests {
 
         assert_eq!(open.page().as_deref(), Some("empty"));
         assert_eq!(open.0.title.title(), APP_NAME);
-        assert_eq!(open.0.title.subtitle(), "No printer");
+        open.shows("No printer");
+        assert!(!open.0.banner.is_revealed());
         assert!(!open.0.inspector_button.is_visible());
         assert!(open.enabled("new"));
         assert!(!open.enabled("toggle-inspector"));
@@ -346,6 +411,104 @@ mod tests {
         });
         // The palette runs across the direction in which it sits beside the canvas.
         assert_ne!(open.0.palette.orientation(), areas);
+    }
+
+    #[gtk::test]
+    fn a_connected_printer_is_selected_and_reports_ready() {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        printers.reply(Ok(Details {
+            tape: Some(Tape {
+                width_mm: 12,
+                kind: "Laminated".into(),
+            }),
+        }));
+
+        let open = Open::with(1000, 640, printers);
+
+        open.shows("PT-E560BT · Ready");
+        assert!(!open.0.banner.is_revealed());
+    }
+
+    #[gtk::test]
+    fn a_printer_problem_is_announced_with_what_to_do() {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        printers.reply(Err(Problem::AccessDenied));
+
+        let open = Open::with(1000, 640, printers);
+
+        open.shows("PT-E560BT · Access denied");
+        assert!(open.0.banner.is_revealed());
+        assert!(open.0.banner.title().contains("udev rule"));
+    }
+
+    #[gtk::test]
+    fn unplugging_and_replugging_updates_the_window() {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        let open = Open::with(1000, 640, printers.clone());
+        open.shows("PT-E560BT · Ready");
+
+        printers.disconnect_all();
+        open.shows("PT-E560BT · Disconnected");
+
+        printers.connect(found("a"));
+        open.shows("PT-E560BT · Ready");
+    }
+
+    #[gtk::test]
+    fn refreshing_reads_the_status_again() {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        let open = Open::with(1000, 640, printers.clone());
+        open.shows("PT-E560BT · Ready");
+
+        printers.reply(Err(Problem::Busy));
+        open.activate("refresh-printers");
+
+        open.shows("PT-E560BT · In use");
+    }
+
+    #[gtk::test]
+    fn the_user_chooses_between_two_printers() {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        printers.connect(found("b"));
+        let open = Open::with(1000, 640, printers);
+        open.shows("No printer selected");
+
+        open.0.printers.select(&found("b").id);
+
+        open.shows("PT-E560BT · Ready");
+    }
+
+    fn radio_buttons(widget: &gtk::Widget, found: &mut Vec<gtk::CheckButton>) {
+        if let Some(radio) = widget.downcast_ref::<gtk::CheckButton>() {
+            found.push(radio.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            radio_buttons(&widget, found);
+            child = widget.next_sibling();
+        }
+    }
+
+    #[gtk::test]
+    fn the_only_printer_cannot_be_unticked() {
+        let printers = FakePrinters::default();
+        printers.connect(found("a"));
+        let open = Open::with(1000, 640, printers);
+        open.shows("PT-E560BT · Ready");
+        let mut radios = Vec::new();
+        radio_buttons(open.0.window.upcast_ref(), &mut radios);
+        let [radio] = radios.as_slice() else {
+            panic!("expected one radio button, found {}", radios.len());
+        };
+
+        radio.activate();
+
+        assert!(radio.is_active());
     }
 
     #[gtk::test]

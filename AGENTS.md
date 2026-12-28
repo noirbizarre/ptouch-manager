@@ -14,7 +14,12 @@ is why the project is licensed GPL-3.0-or-later.
 Each of these should be enforced by a hook or a test. An invariant nothing
 checks is a comment, and it will be violated.
 
-<!-- 1. **...** — enforced by `tests/....rs`. -->
+1. **`printer/` uses no GTK** — enforced by `tests/architecture.rs`.
+2. **`ui/` never touches USB: it goes through `printer::Backend`** — enforced by
+   `tests/architecture.rs`.
+3. **Tests use no real printer** — widget tests pass `FakePrinters` as the backend.
+4. **The udev rule covers every usable model** — enforced by a test in
+   `src/printer/usb.rs`.
 
 ## Layout
 
@@ -22,14 +27,23 @@ checks is a comment, and it will be violated.
 src/
 ├── main.rs     the ptouch-manager binary, and the logic it runs
 ├── cli.rs      argument types only
+├── printer/    printers, without GTK
+│   ├── mod.rs        the types and the `Backend` trait
+│   ├── state.rs      which printer is selected and what each one is doing
+│   ├── problem.rs    what can go wrong and what the user can do
+│   └── usb.rs        USB enumeration, hotplug and status through `ptouch-core`
 ├── ui/         the GTK4 and libadwaita interface
 │   ├── mod.rs        application activation and keyboard shortcuts
 │   ├── test_support.rs   what the widget tests share
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
 │   ├── canvas.rs     where the label is drawn (placeholder)
-│   └── inspector.rs  label properties and printer state
+│   ├── printers.rs   runs the blocking printer calls off the main loop
+│   ├── store.rs      holds the printers and notifies the views
+│   └── inspector.rs  label properties and the selected printer
 └── error.rs    the binary's error type
+tests/
+└── architecture.rs   the module boundaries
 ```
 
 There is no library crate: nothing here is a public API. Move logic into

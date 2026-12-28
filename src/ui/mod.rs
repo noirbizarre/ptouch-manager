@@ -7,12 +7,18 @@
 mod canvas;
 mod inspector;
 mod palette;
+mod printers;
+mod store;
 #[cfg(test)]
 mod test_support;
 mod window;
 
+use std::sync::Arc;
+
 use adw::glib;
 use adw::prelude::*;
+
+use crate::printer::{Backend, usb::Usb};
 
 /// The application identifier, also used as the Wayland `app_id`.
 ///
@@ -26,12 +32,18 @@ const ACCELERATORS: &[(&str, &str)] = &[
     ("win.new", "<Control>n"),
     ("win.print", "<Control>p"),
     ("win.toggle-inspector", "F9"),
+    ("win.refresh-printers", "F5"),
     ("window.close", "<Control>w"),
     ("app.quit", "<Control>q"),
 ];
 
 /// Present the main window, creating it on first activation.
 pub(crate) fn activate(app: &adw::Application) {
+    activate_with(app, Arc::new(Usb));
+}
+
+/// [`activate`] with the source of printers chosen, so tests can avoid USB.
+fn activate_with(app: &adw::Application, backend: Arc<dyn Backend>) {
     // A second launch activates the running instance: reuse its window.
     if let Some(window) = app.active_window() {
         window.present();
@@ -49,7 +61,7 @@ pub(crate) fn activate(app: &adw::Application) {
         app.set_accels_for_action(action, &[accelerator]);
     }
 
-    window::build(app).window.present();
+    window::build(app, backend).window.present();
 }
 
 #[cfg(test)]
@@ -69,8 +81,8 @@ mod tests {
     fn a_second_launch_reuses_the_window() {
         let app = test_support::application();
 
-        activate(&app);
-        activate(&app);
+        activate_with(&app, test_support::FakePrinters::default());
+        activate_with(&app, test_support::FakePrinters::default());
 
         assert_eq!(app.windows().len(), 1);
         for (action, accelerator) in ACCELERATORS {
