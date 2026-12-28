@@ -8,15 +8,17 @@ use adw::{glib, gtk};
 use super::printers::Controller;
 use crate::printer::{Printer, Printers, State};
 
-pub(super) fn build(controller: &Controller) -> adw::PreferencesPage {
+/// The page, and the row the window fills with the size of the open label.
+pub(super) fn build(controller: &Controller) -> (adw::PreferencesPage, adw::ActionRow) {
     let label = adw::PreferencesGroup::builder().title("Label").build();
-    label.add(&row("Size", "Not defined yet"));
+    let size = row("Size", "");
+    label.add(&size);
 
     let page = adw::PreferencesPage::new();
     page.add(&label);
     page.add(&printer_list(controller));
     page.add(&details(controller));
-    page
+    (page, size)
 }
 
 /// One radio row per printer.

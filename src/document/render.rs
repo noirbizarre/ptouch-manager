@@ -1,0 +1,360 @@
+//! Translation to `ptouch-render`, which draws the dots sent to the printer.
+//!
+//! `ptouch-render` works in the frame of the tape, measured from the print area.
+//! Every object gets the whole print area as its slot and is placed in it by an
+//! offset from the centre: an object that overflows is then cut off, where a
+//! slot of its own size would make the engine reject the label.
+
+use miette::Diagnostic;
+use ptouch_render::bitmap::LabelBitmap;
+use ptouch_render::document::{DOCUMENT_VERSION, LabelDocument, LabelElement, LabelObject};
+use ptouch_render::document::{ObjectContent, render_document};
+use ptouch_render::layout::{ContentBox, PositionMode, TextBox, VerticalAlign};
+use ptouch_render::styled_text::{StyleSpan, TextStyle};
+use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRenderer};
+use thiserror::Error;
+
+use super::{Align, Content, Document, Issue, Length, Media, Object, Orientation, Text};
+
+#[derive(Debug, Error, Diagnostic)]
+pub(crate) enum RenderError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Invalid(#[from] Issue),
+
+    #[error("the label could not be drawn: {0}")]
+    #[diagnostic(
+        code(ptouch_manager::document::render),
+        help("Check the images and fonts of the label, and enlarge very small objects.")
+    )]
+    Engine(#[from] ptouch_render::RenderError),
+}
+
+impl Document {
+    /// The dots to print on `media`: one column per dot of length, one row per
+    /// dot of the print area.
+    pub(crate) fn render(
+        &self,
+        media: &Media,
+        renderer: &mut TextRenderer,
+    ) -> Result<LabelBitmap, RenderError> {
+        if let Some(issue) = self
+            .validate(None)
+            .into_iter()
+            .find(Issue::prevents_rendering)
+        {
+            return Err(issue.into());
+        }
+        let rendered = render_document(
+            &self.to_ptouch(media),
+            media.printable_dots,
+            media.dpi,
+            renderer,
+        )?;
+        // The engine extends the label to hold what overflows its end. The label
+        // has a fixed length, so the excess is cut off.
+        let length = self.length.dots(media.dpi).max(1) as u32;
+        let mut label = LabelBitmap::new(length, media.printable_dots);
+        if let Some(drawn) = rendered.bitmap {
+            for y in 0..media.printable_dots {
+                for x in 0..length {
+                    label.set_pixel(x, y, drawn.get_pixel(x, y));
+                }
+            }
+        }
+        Ok(label)
+    }
+
+    pub(crate) fn to_ptouch(&self, media: &Media) -> LabelDocument {
+        LabelDocument {
+            version: DOCUMENT_VERSION,
+            tape_width_mm: self.width.mm().round() as u8,
+            dpi: media.dpi,
+            font_name: String::new(),
+            font_margin: 0,
+            flip_h: false,
+            flip_v: false,
+            elements: self
+                .objects()
+                .iter()
+                .map(|object| LabelElement::Object(self.element(object, media)))
+                .collect(),
+        }
+    }
+
+    fn element(&self, object: &Object, media: &Media) -> LabelObject {
+        let frame = object.frame;
+        let (center_x, center_y) = (frame.x + frame.width.half(), frame.y + frame.height.half());
+        // A vertical label is turned a quarter turn clockwise onto the tape.
+        let (along, across, turn) = match self.orientation {
+            Orientation::Horizontal => (center_x, center_y, 0),
+            Orientation::Vertical => (self.length - center_y, center_x, 90),
+        };
+        // Not `media.printable()`: the engine needs the exact dot count back.
+        let printable_mm = f64::from(media.printable_dots) * 25.4 / f64::from(media.dpi);
+        LabelObject {
+            scene: None,
+            sequence: None,
+            frame: TextBox {
+                width_mm: self.length.mm(),
+                height_mm: printable_mm,
+                position: PositionMode::Absolute,
+                x_mm: 0.0,
+                y_mm: 0.0,
+                gap_mm: 0.0,
+                vertical_align: VerticalAlign::Center,
+            },
+            layout: None,
+            content_box: Some(ContentBox {
+                width_mm: frame.width.mm(),
+                height_mm: frame.height.mm(),
+                // Both frames share their centre across the tape.
+                offset_x_mm: along.mm() - self.length.mm() / 2.0,
+                offset_y_mm: across.mm() - self.width.mm() / 2.0,
+            }),
+            border: None,
+            rotation: f32::from((object.rotation.degrees() + turn) % 360),
+            flip_h: false,
+            flip_v: false,
+            content: content(&object.content),
+        }
+    }
+}
+
+fn content(content: &Content) -> ObjectContent {
+    match content {
+        Content::Text(text) => ObjectContent::Text {
+            content: text.content.clone(),
+            font_size: text.size.map(|size| size.points() as f32),
+            align: match text.align {
+                Align::Left => TextAlign::Left,
+                Align::Center => TextAlign::Center,
+                Align::Right => TextAlign::Right,
+            },
+            line_spacing: DEFAULT_LINE_SPACING,
+            styles: styles(text),
+            vertical: false,
+            effect: TextEffect::None,
+        },
+        Content::Image(image) => ObjectContent::Image {
+            path: None,
+            image_data: image.data.clone(),
+            bitmap: None,
+            // A transparent logo must not blank what is behind it.
+            preserve_alpha: true,
+            coverage: None,
+            tone: Default::default(),
+        },
+    }
+}
+
+/// The engine sets the font and style of a text through spans: one covers it all.
+fn styles(text: &Text) -> Vec<StyleSpan> {
+    let style = TextStyle {
+        font_name: Some(text.font.clone()).filter(|font| !font.trim().is_empty()),
+        font_size: None,
+        bold: text.bold,
+        italic: text.italic,
+        underline: text.underline,
+        strikethrough: false,
+    };
+    if style.is_default() || text.content.is_empty() {
+        return Vec::new();
+    }
+    vec![StyleSpan {
+        start: 0,
+        // The engine counts characters, not bytes.
+        end: text.content.chars().count(),
+        style,
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use ptouch_render::bitmap::LabelBitmap;
+    use rstest::rstest;
+
+    use super::*;
+    use crate::document::tests::{mm, rect, text};
+    use crate::document::{FontSize, Image, Rect, Rotation};
+
+    /// A black square as SVG: no fixture file, and no font to depend on.
+    fn black_square() -> Content {
+        Content::Image(Image {
+            data: br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+                <rect width="64" height="64" fill="black"/></svg>"#
+                .to_vec(),
+        })
+    }
+
+    fn media() -> Media {
+        Media::tze(12).expect("a known tape")
+    }
+
+    fn dots(value: u32) -> Length {
+        Length::from_dots(value, 180)
+    }
+
+    /// A frame given in printer dots, `y` counted from the top of the tape.
+    fn frame(x: u32, y: u32, width: u32, height: u32) -> Rect {
+        Rect::new(dots(x), media().edge() + dots(y), dots(width), dots(height))
+    }
+
+    fn render(document: &Document) -> LabelBitmap {
+        document
+            .render(&media(), &mut TextRenderer::new())
+            .expect("renders")
+    }
+
+    /// Left, top, right and bottom of the printed dots.
+    fn ink(bitmap: &LabelBitmap) -> Option<[u32; 4]> {
+        let mut bounds: Option<[u32; 4]> = None;
+        for y in 0..bitmap.height() {
+            for x in 0..bitmap.width() {
+                if bitmap.get_pixel(x, y) {
+                    let [left, top, right, bottom] = bounds.unwrap_or([x, y, x + 1, y + 1]);
+                    bounds = Some([left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1)]);
+                }
+            }
+        }
+        bounds
+    }
+
+    #[test]
+    fn an_empty_label_renders_blank_at_its_length() {
+        let bitmap = render(&Document::new(mm(12.0), mm(50.0)));
+
+        assert_eq!((bitmap.width(), bitmap.height()), (354, 76));
+        assert_eq!(ink(&bitmap), None);
+    }
+
+    #[test]
+    fn an_image_is_printed_where_it_was_placed() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(100, 10, 20, 20), black_square());
+
+        assert_eq!(ink(&render(&document)), Some([100, 10, 120, 30]));
+    }
+
+    #[test]
+    fn an_image_keeps_its_proportions_in_a_wider_box() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(100, 10, 60, 20), black_square());
+
+        assert_eq!(ink(&render(&document)), Some([120, 10, 140, 30]));
+    }
+
+    #[rstest]
+    #[case::past_the_end(frame(344, 10, 20, 20), [344, 10, 354, 30])]
+    #[case::above_the_print_area(Rect::new(dots(100), media().edge() - dots(10), dots(20), dots(20)), [100, 0, 120, 10])]
+    fn what_overflows_is_cut_off(#[case] frame: Rect, #[case] expected: [u32; 4]) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame, black_square());
+
+        let bitmap = render(&document);
+
+        assert_eq!(bitmap.width(), 354);
+        assert_eq!(ink(&bitmap), Some(expected));
+    }
+
+    #[test]
+    fn a_vertical_label_is_turned_clockwise_onto_the_tape() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.orientation = Orientation::Vertical;
+        // Near the top left of the label: at the end of the tape, near its top.
+        document.add(Rect::new(media().edge(), dots(10), dots(20), dots(30)), {
+            black_square()
+        });
+
+        // The 20 × 30 box holds a square of 20, centred 25 dots below the top.
+        let [left, top, right, bottom] = ink(&render(&document)).expect("printed");
+
+        assert_eq!((right - left, bottom - top, top), (20, 20, 0));
+        assert!(
+            (left + right).abs_diff(2 * (354 - 25)) <= 2,
+            "{left}..{right}"
+        );
+    }
+
+    #[test]
+    fn text_is_translated_with_its_font_and_style() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        let id = document.add(
+            rect(5.0, 2.0, 20.0, 6.0),
+            Content::Text(Text {
+                content: "Ünit 1".into(),
+                font: "DejaVu Sans".into(),
+                size: Some(FontSize::from_points(12.0)),
+                bold: true,
+                align: Align::Right,
+                ..Text::default()
+            }),
+        );
+        document.object_mut(id).expect("it exists").rotation = Rotation::from(180);
+
+        let translated = document.to_ptouch(&media());
+
+        let [LabelElement::Object(object)] = translated.elements.as_slice() else {
+            panic!("expected one object");
+        };
+        let ObjectContent::Text {
+            font_size,
+            align,
+            styles,
+            ..
+        } = &object.content
+        else {
+            panic!("expected a text");
+        };
+        assert_eq!((*font_size, *align), (Some(12.0), TextAlign::Right));
+        assert_eq!(object.rotation, 180.0);
+        assert_eq!(styles[0].end, 6);
+        assert_eq!(styles[0].style.font_name.as_deref(), Some("DejaVu Sans"));
+        assert!(styles[0].style.bold);
+        assert!(translated.to_toml_string().is_ok(), "the engine accepts it");
+    }
+
+    #[test]
+    fn an_unstyled_text_has_no_span() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(rect(5.0, 2.0, 20.0, 6.0), text("plain"));
+
+        let translated = document.to_ptouch(&media());
+
+        let [LabelElement::Object(object)] = translated.elements.as_slice() else {
+            panic!("expected one object");
+        };
+        assert!(matches!(
+            &object.content,
+            ObjectContent::Text { styles, font_size: None, .. } if styles.is_empty()
+        ));
+    }
+
+    #[test]
+    fn a_label_that_cannot_be_drawn_says_why() {
+        let mut document = Document::new(mm(12.0), mm(0.0));
+        document.margins = Default::default();
+
+        let error = document.render(&media(), &mut TextRenderer::new());
+
+        assert!(matches!(
+            error,
+            Err(RenderError::Invalid(Issue::LabelSize { .. }))
+        ));
+    }
+
+    #[test]
+    fn a_broken_image_is_reported_by_the_engine() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(
+            frame(10, 10, 20, 20),
+            Content::Image(Image {
+                data: b"not an image".to_vec(),
+            }),
+        );
+
+        let error = document.render(&media(), &mut TextRenderer::new());
+
+        assert!(matches!(error, Err(RenderError::Engine(_))), "{error:?}");
+    }
+}

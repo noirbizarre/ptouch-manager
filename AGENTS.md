@@ -14,7 +14,7 @@ is why the project is licensed GPL-3.0-or-later.
 Each of these should be enforced by a hook or a test. An invariant nothing
 checks is a comment, and it will be violated.
 
-1. **`printer/` uses no GTK** — enforced by `tests/architecture.rs`.
+1. **`printer/` and `document/` use no GTK** — enforced by `tests/architecture.rs`.
 2. **`ui/` never touches USB: it goes through `printer::Backend`** — enforced by
    `tests/architecture.rs`.
 3. **Tests use no real printer** — widget tests pass `FakePrinters` as the backend.
@@ -27,6 +27,14 @@ checks is a comment, and it will be violated.
 src/
 ├── main.rs     the ptouch-manager binary, and the logic it runs
 ├── cli.rs      argument types only
+├── document/   the label, without GTK
+│   ├── mod.rs        the label and the order of its objects
+│   ├── units.rs      physical lengths and rotations
+│   ├── object.rs     texts, images and their geometry
+│   ├── media.rs      the tape and its print area
+│   ├── validate.rs   what is wrong with a label and what to do
+│   ├── format.rs     the serialized form and its version
+│   └── render.rs     translation to `ptouch-render`
 ├── printer/    printers, without GTK
 │   ├── mod.rs        the types and the `Backend` trait
 │   ├── state.rs      which printer is selected and what each one is doing

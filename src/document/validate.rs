@@ -1,0 +1,342 @@
+//! What is wrong with a label and what to do about it. All problems are listed
+//! at once, so that fixing one does not reveal the next.
+
+use miette::Diagnostic;
+use thiserror::Error;
+
+use super::{Content, Document, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect};
+
+/// The font sizes `ptouch-render` accepts, in points.
+const FONT_SIZES: std::ops::RangeInclusive<f64> = 0.1..=512.0;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error, Diagnostic)]
+pub(crate) enum Issue {
+    #[error("the label {side} is {value}")]
+    #[diagnostic(
+        code(ptouch_manager::document::label_size),
+        help("Use a value above 0 mm and at most 1000 mm.")
+    )]
+    LabelSize { side: &'static str, value: Length },
+
+    #[error("the margins leave no room on the label")]
+    #[diagnostic(
+        code(ptouch_manager::document::margins),
+        help("Reduce the margins, or make the label larger. A margin cannot be negative.")
+    )]
+    Margins,
+
+    #[error("the label is designed for {label} tape, and the tape is {tape}")]
+    #[diagnostic(
+        code(ptouch_manager::document::tape_width),
+        help("Install a {label} tape, or change the label width to {tape}.")
+    )]
+    TapeWidth { label: Length, tape: Length },
+
+    #[error("object {} has no usable size or position", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::object_geometry),
+        help("Give it a width and a height above 0 mm, within 1000 mm of the label.")
+    )]
+    ObjectGeometry { id: ObjectId },
+
+    #[error("object {} extends outside the label", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::outside_label),
+        help("Move it or make it smaller, or make the label longer.")
+    )]
+    OutsideLabel { id: ObjectId },
+
+    #[error("object {} extends into the margins", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::in_margins),
+        help("Move it or make it smaller, or reduce the margins.")
+    )]
+    InMargins { id: ObjectId },
+
+    #[error("object {} extends beyond what the printer can print on this tape", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::unprintable),
+        help("Keep it within the middle {printable} of the tape, or use a wider tape.")
+    )]
+    Unprintable { id: ObjectId, printable: Length },
+
+    #[error("the font size of object {} is out of range", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::font_size),
+        help("Use a size from 0.1 to 512 points, or let the text fit its box.")
+    )]
+    FontSize { id: ObjectId },
+
+    #[error("object {} has no image", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::empty_image),
+        help("Choose an image file again, or delete the object.")
+    )]
+    EmptyImage { id: ObjectId },
+}
+
+impl Issue {
+    /// Whether the label cannot be rendered at all, as opposed to rendering with
+    /// something cut off or misplaced.
+    pub(super) fn prevents_rendering(&self) -> bool {
+        matches!(
+            self,
+            Self::LabelSize { .. }
+                | Self::ObjectGeometry { .. }
+                | Self::FontSize { .. }
+                | Self::EmptyImage { .. }
+        )
+    }
+}
+
+impl Document {
+    /// Check the label, and against a tape when one is given.
+    pub(crate) fn validate(&self, media: Option<&Media>) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        for (side, value) in [("width", self.width), ("length", self.length)] {
+            if value <= Length::ZERO || value > MAX_LENGTH {
+                issues.push(Issue::LabelSize { side, value });
+            }
+        }
+        if let Some(media) = media
+            && media.width != self.width
+        {
+            issues.push(Issue::TapeWidth {
+                label: self.width,
+                tape: media.width,
+            });
+        }
+
+        let (width, height) = self.size();
+        let label = Rect::new(Length::ZERO, Length::ZERO, width, height);
+        let margins = &self.margins;
+        let content = Rect::new(
+            margins.left,
+            margins.top,
+            width - margins.left - margins.right,
+            height - margins.top - margins.bottom,
+        );
+        let negative = [margins.top, margins.right, margins.bottom, margins.left]
+            .iter()
+            .any(|margin| *margin < Length::ZERO);
+        if negative || content.width <= Length::ZERO || content.height <= Length::ZERO {
+            issues.push(Issue::Margins);
+        }
+
+        for object in self.objects() {
+            self.validate_object(object, &label, &content, media, &mut issues);
+        }
+        issues
+    }
+
+    fn validate_object(
+        &self,
+        object: &Object,
+        label: &Rect,
+        content: &Rect,
+        media: Option<&Media>,
+        issues: &mut Vec<Issue>,
+    ) {
+        let id = object.id();
+        match &object.content {
+            Content::Text(text) => {
+                if text
+                    .size
+                    .is_some_and(|size| !FONT_SIZES.contains(&size.points()))
+                {
+                    issues.push(Issue::FontSize { id });
+                }
+            }
+            Content::Image(image) => {
+                if image.data.is_empty() {
+                    issues.push(Issue::EmptyImage { id });
+                }
+            }
+        }
+
+        let frame = object.frame;
+        let in_range = |value: Length| value >= Length::ZERO - MAX_LENGTH && value <= MAX_LENGTH;
+        if frame.width <= Length::ZERO
+            || frame.height <= Length::ZERO
+            || ![frame.x, frame.y, frame.width, frame.height]
+                .into_iter()
+                .all(in_range)
+        {
+            issues.push(Issue::ObjectGeometry { id });
+            // Its position means nothing, so it is not checked further.
+            return;
+        }
+
+        let bounds = object.bounds();
+        if !label.contains(&bounds) {
+            issues.push(Issue::OutsideLabel { id });
+        } else if !content.contains(&bounds) {
+            issues.push(Issue::InMargins { id });
+        }
+
+        if let Some(media) = media {
+            // Across the tape, centred on it like the print area.
+            let (start, end) = match self.orientation {
+                Orientation::Horizontal => (bounds.y, bounds.bottom()),
+                Orientation::Vertical => (bounds.x, bounds.right()),
+            };
+            let edge = (self.width - media.printable()).half();
+            if start < edge || end > self.width - edge {
+                issues.push(Issue::Unprintable {
+                    id,
+                    printable: media.printable(),
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use miette::Diagnostic;
+    use rstest::rstest;
+
+    use super::*;
+    use crate::document::tests::{mm, rect, text};
+    use crate::document::{FontSize, Image, Rotation, Text};
+
+    fn media() -> Media {
+        Media::tze(12).expect("a known tape")
+    }
+
+    fn label() -> Document {
+        Document::for_media(&media(), mm(50.0))
+    }
+
+    #[test]
+    fn a_fitting_label_has_no_issue() {
+        let mut document = label();
+        // Exactly the area inside the margins.
+        let (top, height) = (media().edge(), media().printable());
+        document.add(Rect::new(mm(2.0), top, mm(46.0), height), text("a"));
+
+        assert_eq!(document.validate(Some(&media())), []);
+    }
+
+    #[rstest]
+    #[case::zero(0.0)]
+    #[case::negative(-1.0)]
+    #[case::endless(1000.001)]
+    #[case::not_a_number(f64::NAN)]
+    fn an_impossible_length_is_reported(#[case] length: f64) {
+        let mut document = Document::new(mm(12.0), mm(length));
+        document.margins = Default::default();
+
+        let issues = document.validate(None);
+
+        assert!(
+            issues
+                .iter()
+                .any(|issue| matches!(issue, Issue::LabelSize { side: "length", .. })),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn margins_wider_than_the_label_are_reported() {
+        let mut document = label();
+        document.margins.left = mm(48.0);
+
+        assert_eq!(document.validate(None), [Issue::Margins]);
+    }
+
+    #[test]
+    fn another_tape_than_the_designed_one_is_reported() {
+        let other = Media::tze(24).expect("a known tape");
+
+        assert_eq!(
+            label().validate(Some(&other)),
+            [Issue::TapeWidth {
+                label: mm(12.0),
+                tape: mm(24.0),
+            }]
+        );
+    }
+
+    #[rstest]
+    #[case::past_the_end(rect(45.0, 2.0, 10.0, 4.0), Issue::OutsideLabel { id: ObjectId(1) })]
+    #[case::in_the_left_margin(rect(1.0, 2.0, 10.0, 4.0), Issue::InMargins { id: ObjectId(1) })]
+    #[case::without_a_width(rect(5.0, 2.0, 0.0, 4.0), Issue::ObjectGeometry { id: ObjectId(1) })]
+    fn a_misplaced_object_is_reported(#[case] frame: Rect, #[case] expected: Issue) {
+        let mut document = label();
+        document.add(frame, text("a"));
+
+        assert_eq!(document.validate(None), [expected]);
+    }
+
+    #[test]
+    fn rotation_counts_when_checking_the_position() {
+        let mut document = label();
+        let id = document.add(rect(10.0, 4.0, 20.0, 4.0), text("a"));
+        document.object_mut(id).expect("it exists").rotation = Rotation::from(90);
+
+        assert_eq!(document.validate(None), [Issue::OutsideLabel { id }]);
+    }
+
+    #[rstest]
+    #[case::horizontal(Orientation::Horizontal, rect(5.0, 0.0, 10.0, 4.0))]
+    #[case::vertical(Orientation::Vertical, rect(0.0, 5.0, 4.0, 10.0))]
+    fn an_object_at_the_edge_of_the_tape_cannot_be_printed(
+        #[case] orientation: Orientation,
+        #[case] frame: Rect,
+    ) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.orientation = orientation;
+        let id = document.add(frame, text("a"));
+
+        assert_eq!(
+            document.validate(Some(&media())),
+            [Issue::Unprintable {
+                id,
+                printable: media().printable(),
+            }]
+        );
+    }
+
+    #[test]
+    fn unusable_content_is_reported() {
+        let mut document = label();
+        let oversized = document.add(
+            rect(5.0, 2.0, 10.0, 4.0),
+            Content::Text(Text {
+                size: Some(FontSize::from_points(600.0)),
+                ..Text::default()
+            }),
+        );
+        let empty = document.add(
+            rect(5.0, 2.0, 10.0, 4.0),
+            Content::Image(Image { data: Vec::new() }),
+        );
+
+        assert_eq!(
+            document.validate(None),
+            [
+                Issue::FontSize { id: oversized },
+                Issue::EmptyImage { id: empty }
+            ]
+        );
+    }
+
+    #[test]
+    fn an_issue_says_what_to_do_about_it() {
+        let issue = Issue::TapeWidth {
+            label: mm(12.0),
+            tape: mm(24.0),
+        };
+
+        assert_eq!(
+            issue.to_string(),
+            "the label is designed for 12 mm tape, and the tape is 24 mm"
+        );
+        assert!(
+            issue
+                .help()
+                .is_some_and(|help| help.to_string().contains("24 mm"))
+        );
+    }
+}

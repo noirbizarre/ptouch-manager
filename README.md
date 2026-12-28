@@ -17,9 +17,9 @@
 
 A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux,
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
-It detects Brother P-touch printers on USB and shows their status and tape. You
-can open a new label and view the editor layout, but you cannot edit or print the
-label yet.
+It detects Brother P-touch printers on USB and shows their status and tape. A new
+label takes the width of the installed tape and is 50 mm long. You cannot add
+content to it or print it yet.
 
 ## Installation
 
