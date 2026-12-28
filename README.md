@@ -17,7 +17,8 @@
 
 A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux,
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
-It currently opens a placeholder window and does not print yet.
+You can open a new label and see the editor layout, but you cannot edit or print
+it yet.
 
 ## Installation
 
@@ -34,6 +35,14 @@ It is built on Arch Linux and needs GTK4 and libadwaita installed.
 ```bash
 ptouch-manager
 ```
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+N` | New label |
+| `F9` | Show or hide the properties |
+| `F10` | Open the main menu |
+| `Ctrl+W` | Close the window |
+| `Ctrl+Q` | Quit |
 
 ## Contributing
 

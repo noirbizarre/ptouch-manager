@@ -22,12 +22,22 @@ checks is a comment, and it will be violated.
 src/
 ├── main.rs     the ptouch-manager binary, and the logic it runs
 ├── cli.rs      argument types only
-├── ui.rs       the GTK4 and libadwaita interface
+├── ui/         the GTK4 and libadwaita interface
+│   ├── mod.rs        application activation and keyboard shortcuts
+│   ├── window.rs     header bar, empty state, actions and breakpoints
+│   ├── palette.rs    the objects that can be added to a label
+│   ├── canvas.rs     where the label is drawn (placeholder)
+│   └── inspector.rs  label properties and printer state
 └── error.rs    the binary's error type
 ```
 
 There is no library crate: nothing here is a public API. Move logic into
 modules of the binary, not into a `lib.rs`.
+
+Commands are `GAction`s declared in `ui/window.rs`. A feature enables its action
+and connects it, and its button, menu item and shortcut follow. The window
+adapts at 720sp, where the inspector becomes an overlay, and at 500sp, where the
+palette also moves above the canvas. Check both widths after changing the layout.
 
 ## Style
 
