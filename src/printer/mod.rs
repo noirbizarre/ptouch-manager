@@ -1,0 +1,64 @@
+//! Printers, without any GTK: what was found, what each one reports and which
+//! one is selected.
+
+mod problem;
+mod state;
+pub(crate) mod usb;
+
+pub(crate) use problem::Problem;
+pub(crate) use state::{Printer, Printers, Query, State};
+
+/// Recognises a printer across reconnections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PrinterId(pub(crate) String);
+
+/// How a printer is reached. Bluetooth and network printers add variants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Link {
+    /// The address changes at every reconnection.
+    Usb { bus: u8, address: u8 },
+}
+
+impl std::fmt::Display for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Usb { bus, address } => write!(f, "USB, bus {bus}, device {address}"),
+        }
+    }
+}
+
+/// A printer seen by a scan.
+#[derive(Debug, Clone)]
+pub(crate) struct Found {
+    pub(crate) id: PrinterId,
+    pub(crate) model: String,
+    pub(crate) serial: Option<String>,
+    pub(crate) link: Link,
+    /// Why this printer cannot be used, when that is known without opening it.
+    pub(crate) blocked: Option<Problem>,
+}
+
+/// The installed tape cassette.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Tape {
+    pub(crate) width_mm: u8,
+    pub(crate) kind: String,
+}
+
+/// What a printer reports about itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Details {
+    pub(crate) tape: Option<Tape>,
+}
+
+/// Where printers come from. Calls block, so they run outside the main loop.
+pub(crate) trait Backend: Send + Sync {
+    /// List the connected printers without opening them.
+    fn scan(&self) -> Result<Vec<Found>, Problem>;
+
+    /// Ask a printer for its status, without printing.
+    fn query(&self, link: &Link) -> Result<Details, Problem>;
+
+    /// Call `changed` whenever a printer is connected or disconnected.
+    fn watch(&self, changed: Box<dyn Fn() + Send>);
+}

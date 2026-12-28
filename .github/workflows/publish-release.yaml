@@ -109,6 +109,7 @@ jobs:
             install -D -m 644 LICENSE "${root}/share/doc/ptouch-manager/LICENSE"
             install -D -m 644 README.md "${root}/share/doc/ptouch-manager/README.md"
             install -D -m 644 data/io.github.noirbizarre.PtouchManager.desktop "${root}/share/applications/io.github.noirbizarre.PtouchManager.desktop"
+            install -D -m 644 data/70-ptouch-manager.rules "${root}/lib/udev/rules.d/70-ptouch-manager.rules"
             for page in stage/man/*.1; do put 644 "$page" "share/man/man1/$(basename "$page")"; done
             put 644 stage/completions/ptouch-manager.bash "share/bash-completion/completions/ptouch-manager"
             put 644 stage/completions/_ptouch-manager "share/zsh/site-functions/_ptouch-manager"
