@@ -134,6 +134,26 @@ mod tests {
         app.windows()[0].destroy();
     }
 
+    #[gtk::test]
+    fn a_file_given_at_launch_reaches_the_window() {
+        let app = test_support::application();
+        activate_with(&app, test_support::FakePrinters::default());
+        let window = app
+            .windows()
+            .into_iter()
+            .next()
+            .and_downcast::<adw::ApplicationWindow>()
+            .expect("the main window");
+        // Or libadwaita puts the dialog in a window of its own.
+        window.set_resizable(true);
+
+        // A file that is not there, so that the window answers with a dialog.
+        open_in(&app, &[adw::gio::File::for_path("/nonexistent/a.ptlabel")]);
+
+        test_support::wait_until("the failure is shown", || window.visible_dialog().is_some());
+        window.destroy();
+    }
+
     #[test]
     fn editing_shortcuts_leave_text_fields_their_keys() {
         for (trigger, action) in EDIT_SHORTCUTS {

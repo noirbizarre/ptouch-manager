@@ -1748,10 +1748,72 @@ mod tests {
         (directory, path)
     }
 
-    fn open_uri(open: &Open, path: &std::path::Path) {
-        let uri = gio::File::for_path(path).uri();
+    fn open_uri(open: &Open, uri: &str) {
         WidgetExt::activate_action(&open.0.window, "win.open-uri", Some(&uri.to_variant()))
             .expect("the action exists");
+    }
+
+    /// What a file chooser gives back for a file that is not on this computer.
+    fn remote() -> Result<gio::File, gtk::glib::Error> {
+        Ok(gio::File::for_uri("https://example.com/port.ptlabel"))
+    }
+
+    fn cancelled() -> Result<gio::File, gtk::glib::Error> {
+        Err(gtk::glib::Error::new(gtk::DialogError::Dismissed, "closed"))
+    }
+
+    #[gtk::test]
+    fn the_file_chosen_to_open_is_loaded() {
+        let open = unsaved();
+        let (_directory, path) = save(&open);
+        open.activate("new");
+
+        open.0.files.opened(cancelled());
+        assert_eq!(objects(&open), 0);
+        open.0.files.opened(Ok(gio::File::for_path(path)));
+
+        wait_until("the label is open", || objects(&open) == 1);
+    }
+
+    #[gtk::test]
+    fn the_name_chosen_to_save_is_written() {
+        let open = unsaved();
+        let directory = tempfile::tempdir().expect("a directory");
+
+        open.0.files.named(cancelled(), Box::new(|| ()));
+        assert!(modified(&open));
+        let chosen = gio::File::for_path(directory.path().join("port"));
+        open.0.files.named(Ok(chosen), Box::new(|| ()));
+
+        wait_until("the file is written", || !modified(&open));
+        assert!(directory.path().join("port.ptlabel").exists());
+    }
+
+    #[rstest]
+    #[case::to_open("open", "Cannot Open Label")]
+    #[case::to_save("save", "Saving Failed")]
+    #[case::from_outside("outside", "Cannot Open Label")]
+    fn a_file_that_is_not_on_this_computer_is_refused(
+        #[case] from: &'static str,
+        #[case] heading: &'static str,
+    ) {
+        gtk::test_synced(move || {
+            adw::init().expect("GTK starts");
+            let open = unsaved();
+            match from {
+                "open" => open.0.files.opened(remote()),
+                "save" => open.0.files.named(remote(), Box::new(|| ())),
+                _ => {
+                    // Refused at once: there is nothing to lose the changes to.
+                    open_uri(&open, &remote().expect("a file").uri());
+                }
+            }
+
+            wait_until("the refusal is shown", || alert(&open).is_some());
+            let alert = alert(&open).expect("an alert");
+            assert_eq!(alert.heading().as_deref(), Some(heading));
+            assert!(alert.body().contains("not on this computer"));
+        });
     }
 
     #[gtk::test]
@@ -1777,6 +1839,11 @@ mod tests {
         assert_eq!(open.0.title.title(), "• port.ptlabel");
         open.activate("undo");
         assert_eq!(open.0.title.title(), "port.ptlabel");
+
+        // Saving again writes to the same file, without asking for one.
+        open.activate("add-text");
+        open.activate("save");
+        wait_until("the file is written", || !modified(&open));
     }
 
     #[gtk::test]
@@ -1786,7 +1853,7 @@ mod tests {
         open.activate("new");
         assert_eq!(objects(&open), 0);
 
-        open_uri(&open, &path);
+        open_uri(&open, &gio::File::for_path(&path).uri());
 
         wait_until("the label is open", || {
             open.0.title.title() == "port.ptlabel"
@@ -1887,7 +1954,7 @@ mod tests {
         let _file = save(&open);
         let (_directory, broken) = file("broken.ptlabel", b"{");
 
-        open_uri(&open, &broken);
+        open_uri(&open, &gio::File::for_path(&broken).uri());
 
         wait_until("the failure is reported", || alert(&open).is_some());
         assert!(

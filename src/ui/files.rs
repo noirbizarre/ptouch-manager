@@ -177,14 +177,19 @@ impl Files {
                 .filters(&filters())
                 .build();
             dialog.open(Some(&window), None::<&gio::Cancellable>, move |chosen| {
-                // An error here is the user closing the dialog.
-                let Ok(file) = chosen else { return };
-                match file.path() {
-                    Some(path) => files.load(path),
-                    None => files.not_local("Cannot Open Label"),
-                }
+                files.opened(chosen);
             });
         });
+    }
+
+    /// What follows the file chooser of [`Self::open`].
+    pub(super) fn opened(self: &Rc<Self>, chosen: Result<gio::File, glib::Error>) {
+        // An error here is the user closing the dialog.
+        let Ok(file) = chosen else { return };
+        match file.path() {
+            Some(path) => self.load(path),
+            None => self.not_local("Cannot Open Label"),
+        }
     }
 
     /// Open a file named from outside the window.
@@ -245,13 +250,18 @@ impl Files {
         }
         let files = Rc::clone(self);
         dialog.save(Some(&window), None::<&gio::Cancellable>, move |chosen| {
-            // An error here is the user closing the dialog: nothing follows.
-            let Ok(file) = chosen else { return };
-            match file.path() {
-                Some(path) => files.write_chosen(path, then),
-                None => files.not_local("Saving Failed"),
-            }
+            files.named(chosen, then);
         });
+    }
+
+    /// What follows the file chooser of [`Self::save_as`].
+    pub(super) fn named(self: &Rc<Self>, chosen: Result<gio::File, glib::Error>, then: Then) {
+        // An error here is the user closing the dialog: nothing follows.
+        let Ok(file) = chosen else { return };
+        match file.path() {
+            Some(path) => self.write_chosen(path, then),
+            None => self.not_local("Saving Failed"),
+        }
     }
 
     /// Write to a path the user chose, adding the extension it may lack.
