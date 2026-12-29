@@ -149,7 +149,7 @@ pub(super) fn details(controller: &Controller) -> adw::PreferencesGroup {
                 state => state.summary().to_owned(),
             });
             tape.set_subtitle(&match &printer.state {
-                State::Ready(details) => match &details.tape {
+                State::Ready(details) | State::Printing(_, details) => match &details.tape {
                     Some(tape) => format!("{} mm, {}", tape.width_mm, tape.kind),
                     None => "No tape reported".to_owned(),
                 },

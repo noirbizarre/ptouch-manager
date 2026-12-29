@@ -3,11 +3,17 @@
 use std::path::Path;
 
 use ptouch_core::device::{self, BROTHER_VENDOR_ID, DeviceFlags};
+use ptouch_core::protocol::JobOptions;
 use ptouch_core::transport::UsbLocation;
-use ptouch_core::{PrinterInfo, PtouchDevice, PtouchError};
+use ptouch_core::{PrintOutcome, PrinterInfo, PrinterStatus, PtouchDevice, PtouchError};
+use ptouch_render::bitmap::LabelBitmap;
+use ptouch_render::raster::bitmap_to_raster_lines;
 use rusb::{Context, Device, HotplugBuilder, UsbContext};
 
-use super::{Backend, Details, Found, Link, PrinterId, Problem, Tape};
+use super::{Backend, Details, Found, Job, Link, PrinterId, Problem, Tape};
+
+/// The smallest margin Brother documents after a label, 2 mm at 180 dpi.
+const MINIMUM_MARGIN_DOTS: u16 = 14;
 
 pub(crate) struct Usb;
 
@@ -31,6 +37,15 @@ impl Backend for Usb {
         details(info?)
     }
 
+    fn print(&self, link: &Link, job: &Job) -> Result<(), Problem> {
+        let Link::Usb { bus, address } = *link;
+        let mut printer = PtouchDevice::open_at(UsbLocation { bus, address }).map_err(problem)?;
+        let result = send(&mut printer, job);
+        // Release the interface whatever happened, so others can use it.
+        let _ = printer.close();
+        result
+    }
+
     fn watch(&self, changed: Box<dyn Fn() + Send>) {
         if !rusb::has_hotplug() {
             return;
@@ -47,6 +62,67 @@ impl Backend for Usb {
             }
         });
     }
+}
+
+/// Read the status again, so that a cassette changed since the preview is
+/// noticed, then send the label.
+fn send(printer: &mut PtouchDevice, job: &Job) -> Result<(), Problem> {
+    printer.prepare_print(None).map_err(|error| match error {
+        // What the printer says of itself, not a fault of the connection.
+        PtouchError::StatusError(message) => Problem::Reported { message },
+        other => problem(other),
+    })?;
+    check_tape(printer.status(), job.tape_mm)?;
+    let (label, options) = framed(printer.flags(), &job.label);
+    let lines = bitmap_to_raster_lines(&label, printer.max_px());
+    match printer.print_raster_job_outcome(&lines, options) {
+        Ok(PrintOutcome::Completed) => Ok(()),
+        Ok(PrintOutcome::SubmittedUnconfirmed) | Err(PtouchError::CompletionUnknown) => {
+            Err(Problem::Unconfirmed)
+        }
+        Err(error) => Err(Problem::Interrupted {
+            message: error.to_string(),
+        }),
+    }
+}
+
+fn check_tape(status: Option<&PrinterStatus>, label_mm: u8) -> Result<(), Problem> {
+    // A silent PT-E550W has no status: ptouch-core has already refused it.
+    match status.map(|status| status.media_width) {
+        None | Some(0) => Err(Problem::NoTape),
+        Some(installed_mm) if installed_mm != label_mm => Err(Problem::WrongTape {
+            installed_mm,
+            label_mm,
+        }),
+        Some(_) => Ok(()),
+    }
+}
+
+/// The dots to send and how to finish the label. A printer whose margin after
+/// the label can be set adds tape there: when the label ends with that much
+/// blank, the margin replaces it, and the label comes out at its length.
+fn framed(flags: DeviceFlags, label: &LabelBitmap) -> (LabelBitmap, JobOptions) {
+    let mut options = JobOptions::default();
+    if !flags.contains(DeviceFlags::HOST_CUT_MODE) {
+        return (label.clone(), options);
+    }
+    options.trailing_margin_dots = Some(MINIMUM_MARGIN_DOTS);
+    let margin = u32::from(MINIMUM_MARGIN_DOTS);
+    let Some(length) = label.width().checked_sub(margin).filter(|left| *left > 0) else {
+        return (label.clone(), options);
+    };
+    let blank =
+        (length..label.width()).all(|x| (0..label.height()).all(|y| !label.get_pixel(x, y)));
+    if !blank {
+        return (label.clone(), options);
+    }
+    let mut trimmed = LabelBitmap::new(length, label.height());
+    for y in 0..label.height() {
+        for x in 0..length {
+            trimmed.set_pixel(x, y, label.get_pixel(x, y));
+        }
+    }
+    (trimmed, options)
 }
 
 struct Watcher(Box<dyn Fn() + Send>);
@@ -130,6 +206,8 @@ fn details(info: PrinterInfo) -> Result<Details, Problem> {
     let tape = (status.media_width != 0).then(|| Tape {
         width_mm: status.media_width,
         kind: status.media_type_name().to_owned(),
+        printable_dots: info.tape_width_px.map_or(0, u32::from),
+        dpi: info.dpi,
     });
     Ok(Details { tape })
 }
@@ -189,12 +267,17 @@ mod tests {
     #[test]
     fn the_installed_tape_is_read_from_the_status() {
         // Byte 10 is the width in millimetres, byte 11 the media type.
-        let tape = details(info(&[(10, 12), (11, 0x01)]))
+        let reply = PrinterInfo {
+            tape_width_px: Some(76),
+            ..info(&[(10, 12), (11, 0x01)])
+        };
+        let tape = details(reply)
             .expect("a healthy printer")
             .tape
             .expect("a tape");
 
         assert_eq!(tape.width_mm, 12);
+        assert_eq!((tape.printable_dots, tape.dpi), (76, 180));
         assert!(!tape.kind.is_empty());
     }
 
@@ -222,6 +305,46 @@ mod tests {
                 message: "No media".into()
             })
         );
+    }
+
+    /// A label 100 dots long with one dot printed at `x`.
+    fn label(x: u32) -> LabelBitmap {
+        let mut label = LabelBitmap::new(100, 8);
+        label.set_pixel(x, 3, true);
+        label
+    }
+
+    #[rstest]
+    #[case::a_blank_end_becomes_the_margin(10, 86)]
+    #[case::ink_up_to_the_margin(85, 86)]
+    #[case::ink_in_the_margin_is_kept(86, 100)]
+    fn the_margin_replaces_a_blank_end(#[case] ink: u32, #[case] length: u32) {
+        let (sent, options) = framed(DeviceFlags::HOST_CUT_MODE, &label(ink));
+
+        assert_eq!((sent.width(), sent.height()), (length, 8));
+        assert!(sent.get_pixel(ink, 3));
+        assert_eq!(options.trailing_margin_dots, Some(14));
+    }
+
+    #[test]
+    fn a_printer_without_a_settable_margin_gets_the_whole_label() {
+        let (sent, options) = framed(DeviceFlags::NONE, &label(10));
+
+        assert_eq!(sent.width(), 100);
+        assert_eq!(options.trailing_margin_dots, None);
+    }
+
+    #[rstest]
+    #[case::the_tape_of_the_label(12, Ok(()))]
+    #[case::no_cassette(0, Err(Problem::NoTape))]
+    #[case::another_tape(24, Err(Problem::WrongTape { installed_mm: 24, label_mm: 12 }))]
+    fn the_tape_is_checked_before_sending(
+        #[case] installed: u8,
+        #[case] expected: Result<(), Problem>,
+    ) {
+        let status = info(&[(10, installed)]).status;
+
+        assert_eq!(check_tape(status.as_ref(), 12), expected);
     }
 
     #[rstest]

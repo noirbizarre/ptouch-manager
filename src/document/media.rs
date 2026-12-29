@@ -31,6 +31,16 @@ impl Media {
         })
     }
 
+    /// A TZe tape in a printer that says how far it reaches on it.
+    pub(crate) fn in_printer(reported_mm: u8, printable_dots: u32, dpi: u16) -> Option<Self> {
+        let tape = Self::tze(reported_mm).filter(|_| printable_dots > 0)?;
+        Some(Self {
+            printable_dots,
+            dpi,
+            ..tape
+        })
+    }
+
     /// Every TZe tape, narrowest first.
     pub(crate) fn all() -> Vec<Self> {
         ptouch_core::tape::supported_tapes(DEFAULT_DPI)

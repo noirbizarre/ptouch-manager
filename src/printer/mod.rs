@@ -1,6 +1,8 @@
 //! Printers, without any GTK: what was found, what each one reports and which
 //! one is selected.
 
+use ptouch_render::bitmap::LabelBitmap;
+
 mod problem;
 mod state;
 pub(crate) mod usb;
@@ -43,6 +45,19 @@ pub(crate) struct Found {
 pub(crate) struct Tape {
     pub(crate) width_mm: u8,
     pub(crate) kind: String,
+    /// How much of the width this printer reaches, in its dots. Zero when it
+    /// does not know the tape.
+    pub(crate) printable_dots: u32,
+    pub(crate) dpi: u16,
+}
+
+/// One label to print, already drawn at the resolution of the printer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Job {
+    /// The tape the label was drawn for, checked before sending.
+    pub(crate) tape_mm: u8,
+    /// One column per dot of length, one row per dot of the print area.
+    pub(crate) label: LabelBitmap,
 }
 
 /// What a printer reports about itself.
@@ -58,6 +73,9 @@ pub(crate) trait Backend: Send + Sync {
 
     /// Ask a printer for its status, without printing.
     fn query(&self, link: &Link) -> Result<Details, Problem>;
+
+    /// Print one label and wait for the printer to finish it.
+    fn print(&self, link: &Link, job: &Job) -> Result<(), Problem>;
 
     /// Call `changed` whenever a printer is connected or disconnected.
     fn watch(&self, changed: Box<dyn Fn() + Send>);
