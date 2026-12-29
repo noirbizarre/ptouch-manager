@@ -2,8 +2,10 @@
 
 #![allow(clippy::result_large_err)]
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use adw::gio;
 use adw::prelude::*;
 use clap::Parser;
 use miette::MietteHandlerOpts;
@@ -16,14 +18,14 @@ mod printer;
 mod ui;
 
 use cli::Cli;
-use error::Result;
+use error::{Error, Result};
 
 fn main() -> ExitCode {
     let args = Cli::parse();
     let verbose = args.verbose > 0 || std::env::var_os("RUST_BACKTRACE").is_some();
     install_miette_hook(verbose);
 
-    match run() {
+    match run(args.file) {
         Ok(code) => code,
         Err(error) => {
             // Rendered here rather than returned as `miette::Result`, so the
@@ -36,11 +38,19 @@ fn main() -> ExitCode {
 }
 
 /// Run the application until its last window closes.
-fn run() -> Result<ExitCode> {
+fn run(file: Option<PathBuf>) -> Result<ExitCode> {
     let app = adw::Application::builder()
         .application_id(ui::APP_ID)
+        // A second launch hands its file to the running application.
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_activate(ui::activate);
+    app.connect_open(|app, files, _| ui::open(app, files));
+    if let Some(file) = file {
+        app.register(None::<&gio::Cancellable>)
+            .map_err(Error::Start)?;
+        app.open(&[gio::File::for_path(file)], "");
+    }
 
     // clap has already parsed the command line. Handing GTK the real arguments
     // would make it reject `--verbose` as an unknown option.

@@ -32,6 +32,7 @@ src/
 │   ├── units.rs      physical lengths and rotations
 │   ├── object.rs     texts, images and their geometry
 │   ├── load.rs       reading an image file
+│   ├── file.rs       reading and writing label files
 │   ├── media.rs      the tape and its print area
 │   ├── validate.rs   what is wrong with a label and what to do
 │   ├── format.rs     the serialized form and its version
@@ -54,6 +55,7 @@ src/
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
 │   ├── canvas.rs     draws the label, takes the pointer and the keyboard
+│   ├── files.rs      saving, opening and the question before changes are lost
 │   ├── print/        the preview shown before printing, and the job settings
 │   ├── printers.rs   runs the blocking printer calls off the main loop
 │   ├── store.rs      holds a piece of state and notifies the views

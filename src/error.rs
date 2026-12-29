@@ -4,12 +4,6 @@
 //! two things the user does not already know: what specifically failed, and
 //! what to do about it.
 
-// Private to the binary: nothing outside this crate can name `Error`, so the
-// placeholder variant below is never constructed until the project grows a real
-// failure path, and `-D warnings` would otherwise reject it. Delete this once
-// the variants are used.
-#![allow(dead_code)]
-
 use miette::Diagnostic;
 use thiserror::Error;
 
@@ -23,14 +17,12 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Error, Diagnostic)]
 #[non_exhaustive]
 pub(crate) enum Error {
-    /// Reading or writing a file failed.
-    #[error("failed to access `{path}`")]
-    #[diagnostic(code(ptouch_manager::error::io))]
-    Io {
-        /// The path that could not be accessed.
-        path: String,
-        /// Why.
-        #[source]
-        source: std::io::Error,
-    },
+    /// The application could not register with the session, which opening a
+    /// file from the command line needs.
+    #[error("cannot start P-Touch Manager: {0}")]
+    #[diagnostic(
+        code(ptouch_manager::error::start),
+        help("Check that a D-Bus session is running, or start without a file.")
+    )]
+    Start(#[source] adw::glib::Error),
 }

@@ -7,6 +7,7 @@
 // most of this model, and do not exist yet.
 #![allow(dead_code, unused_imports)]
 
+mod file;
 mod format;
 mod load;
 mod media;
@@ -15,6 +16,7 @@ mod render;
 mod units;
 mod validate;
 
+pub(crate) use file::{EXTENSION, FileError, file_name, load as load_label, save as save_label};
 pub(crate) use format::FormatError;
 pub(crate) use load::{LoadError, Loaded, load as load_image};
 pub(crate) use media::Media;
