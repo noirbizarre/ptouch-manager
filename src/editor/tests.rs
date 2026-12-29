@@ -1,0 +1,488 @@
+use super::*;
+use crate::document::{Image, Loaded, Media, Orientation, Text};
+
+fn mm(value: f64) -> Length {
+    Length::from_mm(value)
+}
+
+fn editor() -> Editor {
+    let media = Media::tze(12).expect("a known tape");
+    let mut editor = Editor::default();
+    editor.open(Document::for_media(&media, mm(50.0)));
+    editor
+}
+
+/// The label at 10 pixels per millimetre, from the origin.
+fn view() -> View {
+    View {
+        scale: 10.0,
+        origin: Point::default(),
+    }
+}
+
+fn frame(editor: &Editor) -> Rect {
+    editor.selected().expect("a selection").frame
+}
+
+fn middle(editor: &Editor) -> Point {
+    let frame = frame(editor);
+    view().to_screen(frame.x + frame.width.half(), frame.y + frame.height.half())
+}
+
+#[test]
+fn a_new_text_is_selected_and_fits_the_label() {
+    let mut editor = editor();
+
+    editor.add_text();
+
+    let document = editor.document().expect("open");
+    assert_eq!(document.validate(None), []);
+    assert_eq!(frame(&editor).width, mm(20.0));
+}
+
+#[test]
+fn a_new_text_on_a_vertical_label_is_not_taller_than_wide() {
+    let mut editor = editor();
+    let mut document = editor.document().expect("open").clone();
+    document.orientation = Orientation::Vertical;
+    editor.open(document);
+
+    editor.add_text();
+
+    assert!(frame(&editor).height <= frame(&editor).width);
+}
+
+#[test]
+fn a_second_text_does_not_hide_the_first() {
+    let mut editor = editor();
+    editor.add_text();
+    let first = frame(&editor);
+
+    editor.add_text();
+
+    assert_ne!(frame(&editor), first);
+}
+
+#[test]
+fn dragging_an_object_moves_it() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+    let from = middle(&editor);
+    editor.select(None);
+
+    editor.press(view(), from);
+    editor.drag(view(), 50.0, 0.0);
+    editor.drag(view(), 30.0, 0.0);
+    editor.release();
+
+    assert_eq!(frame(&editor).x, start.x + mm(3.0));
+    assert_eq!(frame(&editor).width, start.width);
+}
+
+#[test]
+fn dragging_a_handle_of_the_selected_object_resizes_it() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+    let right = view().to_screen(start.right(), start.y + start.height.half());
+
+    editor.press(view(), right);
+    assert!(editor.resizing(editor.selected().expect("kept").id()));
+    editor.drag(view(), 40.0, 0.0);
+    editor.release();
+
+    assert_eq!(frame(&editor).width, start.width + mm(4.0));
+    assert_eq!(frame(&editor).x, start.x);
+}
+
+#[test]
+fn a_click_that_trembles_moves_nothing() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.nudge(mm(0.033), mm(0.0));
+    let start = frame(&editor);
+
+    editor.press(view(), middle(&editor));
+    editor.drag(view(), 0.5, 0.5);
+
+    assert_eq!(frame(&editor), start);
+}
+
+#[test]
+fn pressing_beside_every_object_deselects() {
+    let mut editor = editor();
+    editor.add_text();
+
+    editor.press(view(), Point { x: 1.0, y: 1.0 });
+    editor.drag(view(), 30.0, 30.0);
+
+    assert!(editor.selected().is_none());
+}
+
+#[test]
+fn an_object_cannot_be_pushed_off_the_label() {
+    let mut editor = editor();
+    editor.add_text();
+
+    editor.nudge(mm(500.0), mm(-500.0));
+
+    let frame = frame(&editor);
+    assert_eq!(frame.x + frame.width.half(), mm(50.0));
+    assert_eq!(frame.y + frame.height.half(), Length::ZERO);
+}
+
+#[test]
+fn the_keyboard_resizes_a_turned_object_along_its_own_axes() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+    let id = editor.selected().expect("selected").id();
+    assert_eq!(editor.selected().map(Object::id), Some(id));
+    editor.set_rotation(90);
+
+    editor.grow(mm(1.0), Length::ZERO);
+
+    assert_eq!(frame(&editor).width, start.width + mm(1.0));
+    assert_eq!(frame(&editor).height, start.height);
+}
+
+#[test]
+fn the_selection_goes_through_the_objects_then_leaves() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.add_text();
+    editor.select(None);
+    let ids: Vec<_> = editor
+        .document()
+        .expect("open")
+        .objects()
+        .iter()
+        .map(Object::id)
+        .collect();
+    let selected = |editor: &Editor| editor.selected().map(Object::id);
+
+    assert!(editor.select_next(true));
+    assert_eq!(selected(&editor), Some(ids[0]));
+    assert!(editor.select_next(true));
+    assert_eq!(selected(&editor), Some(ids[1]));
+    assert!(!editor.select_next(true));
+    assert_eq!(selected(&editor), None);
+    assert!(editor.select_next(false));
+    assert_eq!(selected(&editor), Some(ids[1]));
+}
+
+/// An image twice as wide as it is tall.
+fn image() -> Loaded {
+    Loaded {
+        image: Image {
+            name: "logo.svg".into(),
+            // Never decoded here, but an image without data is a problem.
+            data: std::sync::Arc::new(vec![0]),
+        },
+        proportions: 2.0,
+    }
+}
+
+fn count(editor: &Editor) -> usize {
+    editor.document().expect("open").objects().len()
+}
+
+fn ratio(editor: &Editor) -> f64 {
+    let frame = frame(editor);
+    frame.width.um() as f64 / frame.height.um() as f64
+}
+
+#[test]
+fn an_image_fills_the_margins_at_its_proportions() {
+    let mut editor = editor();
+
+    editor.add_image(image());
+
+    assert!((ratio(&editor) - 2.0).abs() < 0.01);
+    assert_eq!(editor.document().expect("open").validate(None), []);
+}
+
+#[test]
+fn an_image_keeps_its_proportions_whatever_resizes_it() {
+    let mut editor = editor();
+    editor.add_image(image());
+
+    editor.set_width(mm(10.0));
+    assert_eq!(
+        (frame(&editor).width, frame(&editor).height),
+        (mm(10.0), mm(5.0))
+    );
+    editor.set_height(mm(4.0));
+    assert_eq!(frame(&editor).width, mm(8.0));
+    editor.grow(mm(1.0), Length::ZERO);
+    assert_eq!(
+        (frame(&editor).width, frame(&editor).height),
+        (mm(9.0), mm(4.5))
+    );
+
+    let start = frame(&editor);
+    editor.press(
+        view(),
+        view().to_screen(start.right(), start.y + start.height.half()),
+    );
+    editor.drag(view(), 30.0, 0.0);
+    editor.release();
+    assert!((ratio(&editor) - 2.0).abs() < 0.01);
+}
+
+#[test]
+fn another_file_replaces_an_image_in_place() {
+    let mut editor = editor();
+    editor.add_image(image());
+    let start = frame(&editor);
+
+    editor.replace_image(Loaded {
+        proportions: 1.0,
+        ..image()
+    });
+
+    assert_eq!(frame(&editor).width, frame(&editor).height);
+    assert_eq!(frame(&editor).height, start.height);
+}
+
+#[test]
+fn a_copy_is_placed_beside_the_original_and_selected() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.set_rotation(90);
+    let original = editor.selected().expect("selected").clone();
+
+    editor.duplicate();
+
+    let copy = editor.selected().expect("selected");
+    assert_ne!(copy.id(), original.id());
+    assert_ne!(copy.frame, original.frame);
+    assert_eq!(
+        (&copy.content, copy.rotation),
+        (&original.content, original.rotation)
+    );
+}
+
+#[test]
+fn a_deleted_object_comes_back_with_undo() {
+    let mut editor = editor();
+    editor.add_text();
+
+    editor.delete();
+    assert_eq!(count(&editor), 0);
+    assert!(editor.selected().is_none());
+
+    editor.undo();
+    assert_eq!(count(&editor), 1);
+    assert!(editor.can_redo());
+    editor.redo();
+    assert_eq!(count(&editor), 0);
+}
+
+#[test]
+fn a_new_change_forgets_what_was_undone() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.undo();
+
+    editor.add_text();
+
+    assert!(!editor.can_redo());
+}
+
+#[test]
+fn typing_is_undone_at_once_and_each_switch_alone() {
+    let mut editor = editor();
+    editor.add_text();
+    for content in ["P", "Po", "Port"] {
+        editor.set_text(TextField::Content(content.into()));
+    }
+    editor.set_text(TextField::Bold(true));
+
+    let text = |editor: &Editor| match &editor.selected().expect("selected").content {
+        Content::Text(text) => text.clone(),
+        Content::Image(_) => panic!("a text"),
+    };
+    editor.undo();
+    assert_eq!(
+        (text(&editor).content.as_str(), text(&editor).bold),
+        ("Port", false)
+    );
+    editor.undo();
+    assert_eq!(
+        text(&editor),
+        Text {
+            content: "Text".into(),
+            ..Text::default()
+        }
+    );
+}
+
+#[test]
+fn leaving_an_object_ends_the_group() {
+    let mut editor = editor();
+    editor.add_text();
+    let id = editor.selected().map(Object::id);
+    editor.nudge(mm(1.0), Length::ZERO);
+    let once = frame(&editor);
+    editor.select(None);
+    editor.select(id);
+    editor.nudge(mm(1.0), Length::ZERO);
+
+    editor.undo();
+
+    assert_eq!(frame(&editor), once);
+}
+
+#[test]
+fn a_whole_gesture_is_one_step() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+
+    editor.press(view(), middle(&editor));
+    editor.drag(view(), 20.0, 0.0);
+    editor.drag(view(), 40.0, 0.0);
+    editor.release();
+    editor.undo();
+
+    assert_eq!(frame(&editor), start);
+}
+
+#[test]
+fn what_changes_nothing_is_not_recorded() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.undo();
+    editor.redo();
+
+    editor.press(view(), Point { x: 1.0, y: 1.0 });
+    editor.release();
+    editor.set_length(mm(50.0));
+    editor.undo();
+
+    assert_eq!(count(&editor), 0, "the only step left is the added text");
+}
+
+#[test]
+fn the_history_is_bounded() {
+    let mut editor = editor();
+    for _ in 0..(HISTORY + 20) {
+        editor.add_text();
+    }
+
+    for _ in 0..(HISTORY + 20) {
+        editor.undo();
+    }
+
+    assert_eq!(count(&editor), 20);
+}
+
+#[test]
+fn the_objects_are_reordered() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.add_text();
+    let second = editor.selected().map(Object::id);
+    let front = |editor: &Editor| {
+        editor
+            .document()
+            .expect("open")
+            .objects()
+            .last()
+            .map(Object::id)
+    };
+
+    editor.send_to_back();
+    assert_ne!(front(&editor), second);
+    editor.bring_to_front();
+    assert_eq!(front(&editor), second);
+}
+
+#[test]
+fn another_tape_keeps_the_objects_centred_on_it() {
+    let mut editor = editor();
+    editor.add_text();
+    let center = |editor: &Editor| {
+        let width = editor.document().expect("open").width;
+        frame(editor).y + frame(editor).height.half() - width.half()
+    };
+    let before = center(&editor);
+    let wide = Media::tze(24).expect("a known tape");
+
+    editor.set_tape(wide);
+
+    let document = editor.document().expect("open");
+    assert_eq!(document.width, wide.width);
+    assert_eq!(document.margins.top, wide.edge());
+    assert_eq!(center(&editor), before);
+}
+
+#[test]
+fn turning_the_label_keeps_the_objects_on_it() {
+    let mut editor = editor();
+    editor.add_text();
+    editor.add_image(image());
+    let margins = editor.document().expect("open").margins;
+
+    editor.set_orientation(Orientation::Vertical);
+
+    let document = editor.document().expect("open");
+    assert_eq!(
+        document.validate(Some(&Media::tze(12).expect("a tape"))),
+        []
+    );
+    assert_eq!(document.margins.left, margins.top);
+    assert!((ratio(&editor) - 2.0).abs() < 0.01);
+
+    editor.set_orientation(Orientation::Horizontal);
+    assert_eq!(editor.document().expect("open").margins, margins);
+}
+
+#[test]
+fn the_label_settings_can_be_undone() {
+    let mut editor = editor();
+    let start = editor.document().cloned();
+
+    editor.set_length(mm(80.0));
+    editor.set_margin(Side::Left, mm(5.0));
+    editor.undo();
+    editor.undo();
+
+    assert_eq!(editor.document().cloned(), start);
+}
+
+#[test]
+fn a_command_given_during_a_gesture_comes_after_it() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+    editor.press(view(), middle(&editor));
+    editor.drag(view(), 40.0, 0.0);
+    let moved = frame(&editor);
+
+    editor.delete();
+    editor.release();
+
+    let first = |editor: &Editor| editor.document().expect("open").objects()[0].frame;
+    editor.undo();
+    assert_eq!(first(&editor), moved);
+    editor.undo();
+    assert_eq!(first(&editor), start);
+}
+
+#[test]
+fn a_copy_as_tall_as_the_margins_stays_inside_them() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+
+    editor.duplicate();
+
+    assert_eq!(
+        (frame(&editor).x, frame(&editor).y),
+        (start.x + mm(1.0), start.y)
+    );
+    assert_eq!(editor.document().expect("open").validate(None), []);
+}

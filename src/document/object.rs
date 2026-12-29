@@ -97,6 +97,9 @@ pub(crate) struct Text {
 /// An image, fitted inside its box without changing its proportions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Image {
+    /// The name of the file it came from, shown to the user.
+    #[serde(default)]
+    pub(crate) name: String,
     /// The source file (PNG, JPEG, SVG...), kept in the label so that it does
     /// not depend on a path on one computer.
     /// Shared, because the label is copied at every change.

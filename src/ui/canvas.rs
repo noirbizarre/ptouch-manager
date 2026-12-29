@@ -5,7 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 
 use adw::prelude::*;
-use adw::{gdk, glib, gtk};
+use adw::{gdk, gio, glib, gtk};
 use gtk::subclass::prelude::*;
 use gtk::{graphene, gsk};
 use ptouch_render::bitmap::LabelBitmap;
@@ -36,6 +36,8 @@ mod imp {
         pub(super) drawn: RefCell<HashMap<ObjectId, Drawn>>,
         /// What a zoom has to keep in place, until the new size is allocated.
         pub(super) anchor: Cell<Option<Anchor>>,
+        /// The context menu, a child of the canvas.
+        pub(super) menu: OnceCell<gtk::PopoverMenu>,
     }
 
     #[glib::object_subclass]
@@ -49,7 +51,13 @@ mod imp {
         }
     }
 
-    impl ObjectImpl for Canvas {}
+    impl ObjectImpl for Canvas {
+        fn dispose(&self) {
+            if let Some(menu) = self.menu.get() {
+                menu.unparent();
+            }
+        }
+    }
 
     impl WidgetImpl for Canvas {
         /// A zoomed label asks for its whole size, and the scrolled window
@@ -72,6 +80,9 @@ mod imp {
         }
 
         fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
+            if let Some(menu) = self.menu.get() {
+                menu.present();
+            }
             if self.anchor.get().is_some() {
                 // Scrolling allocates again, which cannot be done from here.
                 let canvas = self.obj().clone();
@@ -129,6 +140,7 @@ impl Canvas {
         ));
         canvas.add_pointer_controllers();
         canvas.add_key_controller();
+        canvas.add_menu();
         canvas
     }
 
@@ -269,7 +281,30 @@ impl Canvas {
             self,
             move |_, _, _| canvas.release()
         ));
-        self.add_controller(drag);
+        // A second press of a double click edits the text under it.
+        let click = gtk::GestureClick::new();
+        click.connect_pressed(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |_, presses, _, _| {
+                if presses == 2 {
+                    canvas.edit_text();
+                }
+            }
+        ));
+        self.add_controller(click.clone());
+        self.add_controller(drag.clone());
+        click.group_with(&drag);
+
+        let secondary = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        secondary.connect_pressed(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |_, _, x, y| canvas.open_menu(Point { x, y })
+        ));
+        self.add_controller(secondary);
 
         let pointer = std::rc::Rc::new(std::cell::Cell::new(Point::default()));
         let motion = gtk::EventControllerMotion::new();
@@ -300,6 +335,49 @@ impl Canvas {
         self.add_controller(wheel);
     }
 
+    fn add_menu(&self) {
+        let objects = gio::Menu::new();
+        objects.append(Some("_Duplicate"), Some("win.duplicate"));
+        objects.append(Some("Dele_te"), Some("win.delete"));
+        let order = gio::Menu::new();
+        order.append(Some("Bring to _Front"), Some("win.bring-to-front"));
+        order.append(Some("Send to _Back"), Some("win.send-to-back"));
+        let model = gio::Menu::new();
+        model.append_section(None, &objects);
+        model.append_section(None, &order);
+        let menu = gtk::PopoverMenu::from_model(Some(&model));
+        menu.set_has_arrow(false);
+        menu.set_halign(gtk::Align::Start);
+        menu.set_parent(self);
+        // Set only here, so it cannot already be set.
+        let _ = self.imp().menu.set(menu);
+    }
+
+    /// Select what is under `point` and offer what can be done with it.
+    pub(super) fn open_menu(&self, point: Point) {
+        self.press(point);
+        self.release();
+        self.show_menu(point);
+    }
+
+    fn show_menu(&self, at: Point) {
+        let selected = self.editor().snapshot().selected().is_some();
+        if let Some(menu) = self.imp().menu.get()
+            && selected
+            && self.is_mapped()
+        {
+            let at = gdk::Rectangle::new(at.x as i32, at.y as i32, 1, 1);
+            menu.set_pointing_to(Some(&at));
+            menu.popup();
+        }
+    }
+
+    /// Move the focus to the content of the selected text.
+    fn edit_text(&self) {
+        // Refused when there is no window, or no text selected.
+        let _ = self.activate_action("win.edit-text", None);
+    }
+
     fn add_key_controller(&self) {
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(
@@ -328,6 +406,18 @@ impl Canvas {
                 let forward = key == gdk::Key::Tab && !shift;
                 self.editor().update(|editor| editor.select_next(forward))
             }
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                let text = matches!(
+                    self.editor().snapshot().selected().map(|o| &o.content),
+                    Some(Content::Text(_))
+                );
+                if text {
+                    self.edit_text();
+                }
+                text
+            }
+            gdk::Key::Menu => self.menu_at_selection(),
+            gdk::Key::F10 if shift => self.menu_at_selection(),
             gdk::Key::Escape => {
                 let selected = self.editor().snapshot().selected().is_some();
                 if selected {
@@ -364,6 +454,17 @@ impl Canvas {
             // focus or scroll as they do elsewhere.
             glib::Propagation::Proceed
         }
+    }
+
+    /// The context menu from the keyboard, at the middle of the selection.
+    fn menu_at_selection(&self) -> bool {
+        let editor = self.editor().snapshot();
+        let (Some(view), Some(object)) = (self.view(), editor.selected()) else {
+            return false;
+        };
+        let frame = object.frame;
+        self.show_menu(view.to_screen(frame.x + frame.width.half(), frame.y + frame.height.half()));
+        true
     }
 
     /// What a screen reader announces.
@@ -682,6 +783,7 @@ mod tests {
 
     fn image(data: &[u8]) -> Content {
         Content::Image(Image {
+            name: String::new(),
             data: Arc::new(data.to_vec()),
         })
     }
@@ -761,7 +863,8 @@ mod tests {
 
         canvas.release();
         snapshot(&canvas);
-        assert_eq!(drawn_size(), (mm(14.0), mm(6.0)));
+        // An image keeps its proportions.
+        assert_eq!(drawn_size(), (mm(14.0), mm(8.4)));
     }
 
     #[gtk::test]
@@ -778,6 +881,17 @@ mod tests {
             editor.selected().map(|object| object.frame.x),
             Some(mm(8.0))
         );
+    }
+
+    #[gtk::test]
+    fn a_secondary_click_selects_what_is_under_it() {
+        let (canvas, store) = canvas(vec![image(SQUARE)]);
+        let view = canvas.view().expect("a label");
+
+        canvas.open_menu(view.to_screen(mm(10.0), mm(5.0)));
+
+        assert!(store.snapshot().selected().is_some());
+        assert!(!store.snapshot().can_undo(), "nothing was moved");
     }
 
     #[gtk::test]
@@ -811,7 +925,7 @@ mod tests {
 
         assert_eq!(
             frame(),
-            Some(Rect::new(mm(6.0), mm(2.1), mm(11.0), mm(6.0)))
+            Some(Rect::new(mm(6.0), mm(2.1), mm(11.0), mm(6.6)))
         );
         assert_eq!(press(gdk::Key::Escape, none), glib::Propagation::Stop);
         assert_eq!(frame(), None);

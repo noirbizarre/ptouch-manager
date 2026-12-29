@@ -97,6 +97,7 @@ mod tests {
         document.add(
             rect(1.0, 8.0, 8.0, 8.0),
             Content::Image(Image {
+                name: String::new(),
                 data: Arc::new(vec![0, 1, 254, 255]),
             }),
         );

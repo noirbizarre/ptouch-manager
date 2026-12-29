@@ -8,6 +8,7 @@
 #![allow(dead_code, unused_imports)]
 
 mod format;
+mod load;
 mod media;
 mod object;
 mod render;
@@ -15,6 +16,7 @@ mod units;
 mod validate;
 
 pub(crate) use format::FormatError;
+pub(crate) use load::{LoadError, Loaded, load as load_image};
 pub(crate) use media::Media;
 pub(crate) use object::{Align, Content, Image, Object, ObjectId, Rect, Text};
 pub(crate) use render::RenderError;

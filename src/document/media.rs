@@ -31,6 +31,14 @@ impl Media {
         })
     }
 
+    /// Every TZe tape, narrowest first.
+    pub(crate) fn all() -> Vec<Self> {
+        ptouch_core::tape::supported_tapes(DEFAULT_DPI)
+            .iter()
+            .filter_map(|tape| Self::tze(tape.width_mm))
+            .collect()
+    }
+
     /// The TZe tape a label of this width is designed for.
     pub(crate) fn for_width(width: Length) -> Option<Self> {
         // 3.5 mm rounds to the 4 that printers report.
@@ -79,6 +87,16 @@ mod tests {
     #[case(-1, false)]
     fn a_tape_is_found_by_its_exact_width(#[case] um: i64, #[case] found: bool) {
         assert_eq!(Media::for_width(Length::from_um(um)).is_some(), found);
+    }
+
+    #[test]
+    fn every_tape_is_found_again_by_its_width() {
+        let all = Media::all();
+
+        assert!(all.len() >= 6);
+        for media in all {
+            assert_eq!(Media::for_width(media.width), Some(media));
+        }
     }
 
     #[test]

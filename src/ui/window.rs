@@ -1,17 +1,19 @@
 //! The main window: header bar, empty state, editor areas and how they adapt
 //! to the window width.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use adw::prelude::*;
 use adw::{gio, glib, gtk};
+use miette::Diagnostic;
 
 use super::canvas::Canvas;
 use super::inspector::Inspector;
 use super::printers::Controller;
 use super::store::Store;
-use super::{inspector, palette};
-use crate::document::{Document, Length, Media};
+use super::{EDIT_SHORTCUTS, inspector, palette};
+use crate::document::{Content, Document, Length, Media, load_image};
 use crate::editor::Editor as Editing;
 use crate::printer::{Backend, Printers, State};
 
@@ -38,6 +40,7 @@ pub(super) struct Editor {
     editing: Store<Editing>,
     canvas: Canvas,
     inspector: Inspector,
+    toasts: adw::ToastOverlay,
 }
 
 pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor {
@@ -62,7 +65,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     let inspector = inspector::build(&printers, &editing);
     let split = adw::OverlaySplitView::builder()
         .content(&areas)
-        .sidebar(&inspector.page)
+        .sidebar(&inspector.root)
         .sidebar_position(gtk::PackType::End)
         .build();
     // Both directions: a swipe or Escape also closes the sidebar, and the
@@ -73,6 +76,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         .sync_create()
         .build();
 
+    let toasts = adw::ToastOverlay::new();
     let pages = gtk::Stack::new();
     pages.add_named(&empty_state(), Some("empty"));
     pages.add_named(&split, Some("editor"));
@@ -83,7 +87,8 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     // problems are also announced here.
     let banner = adw::Banner::builder().use_markup(false).build();
     content.add_top_bar(&banner);
-    content.set_content(Some(&pages));
+    toasts.set_child(Some(&pages));
+    content.set_content(Some(&toasts));
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -120,6 +125,9 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     add_actions(&window, &pages, &split, &title, &inspector_button);
     add_new_label_action(&window, &printers, &editing);
     add_editor_actions(&window, &editing, &canvas);
+    add_selection_actions(&window, &editing, &split, &inspector);
+    add_image_actions(&window, &editing, &canvas, &toasts);
+    add_edit_shortcuts(&window);
     add_printer_actions(&window, &printers);
     show_printer(&printers, &title, &banner);
     Editor {
@@ -135,6 +143,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         editing,
         canvas,
         inspector,
+        toasts,
     }
 }
 
@@ -233,6 +242,179 @@ fn add_editor_actions(window: &adw::ApplicationWindow, editing: &Store<Editing>,
     });
 }
 
+/// The commands on the selected object and on the history.
+fn add_selection_actions(
+    window: &adw::ApplicationWindow,
+    editing: &Store<Editing>,
+    split: &adw::OverlaySplitView,
+    inspector: &Inspector,
+) {
+    type Command = fn(&mut Editing);
+    /// Whether a command can be used.
+    type Allowed = fn(&Editing) -> bool;
+    let selected: Allowed = |editing| editing.selected().is_some();
+    let commands: [(&str, Command, Allowed); 6] = [
+        ("delete", Editing::delete, selected),
+        ("duplicate", Editing::duplicate, selected),
+        ("bring-to-front", Editing::bring_to_front, selected),
+        ("send-to-back", Editing::send_to_back, selected),
+        ("undo", Editing::undo, Editing::can_undo),
+        ("redo", Editing::redo, Editing::can_redo),
+    ];
+    let mut actions = Vec::new();
+    for (name, command, allowed) in commands {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(glib::clone!(
+            #[strong]
+            editing,
+            move |_, _| editing.update(command)
+        ));
+        actions.push((action, allowed));
+    }
+
+    let edit_text = gio::SimpleAction::new("edit-text", None);
+    let content = inspector.text.content.clone();
+    edit_text.connect_activate(glib::clone!(
+        #[weak]
+        split,
+        #[weak]
+        content,
+        move |_, _| {
+            split.set_show_sidebar(true);
+            content.grab_focus();
+        }
+    ));
+    actions.push((edit_text, |editing| {
+        matches!(
+            editing.selected().map(|object| &object.content),
+            Some(Content::Text(_))
+        )
+    }));
+
+    for (action, _) in &actions {
+        window.add_action(action);
+    }
+    editing.subscribe(move |editing| {
+        for (action, allowed) in &actions {
+            action.set_enabled(allowed(editing));
+        }
+    });
+}
+
+/// Adding an image and replacing one: both choose a file first.
+fn add_image_actions(
+    window: &adw::ApplicationWindow,
+    editing: &Store<Editing>,
+    canvas: &Canvas,
+    toasts: &adw::ToastOverlay,
+) {
+    for (name, title, replace) in [
+        ("add-image", "Add Image", false),
+        ("replace-image", "Replace Image", true),
+    ] {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(glib::clone!(
+            #[weak]
+            window,
+            #[weak]
+            canvas,
+            #[weak]
+            toasts,
+            #[strong]
+            editing,
+            move |_, _| {
+                let images = gtk::FileFilter::new();
+                images.set_name(Some("Images"));
+                images.add_pixbuf_formats();
+                images.add_mime_type("image/svg+xml");
+                let filters = gio::ListStore::new::<gtk::FileFilter>();
+                filters.append(&images);
+                let dialog = gtk::FileDialog::builder()
+                    .title(title)
+                    .modal(true)
+                    .filters(&filters)
+                    .build();
+                dialog.open(
+                    Some(&window),
+                    None::<&gio::Cancellable>,
+                    glib::clone!(
+                        #[weak]
+                        canvas,
+                        #[weak]
+                        toasts,
+                        #[strong]
+                        editing,
+                        move |chosen| {
+                            // An error here is the user closing the dialog.
+                            let Some(path) = chosen.ok().and_then(|file| file.path()) else {
+                                return;
+                            };
+                            open_image(path, replace, &editing, &toasts);
+                            canvas.grab_focus();
+                        }
+                    ),
+                );
+            }
+        ));
+        window.add_action(&action);
+        editing.subscribe(move |editing| {
+            let image = matches!(
+                editing.selected().map(|object| &object.content),
+                Some(Content::Image(_))
+            );
+            action.set_enabled(if replace {
+                image
+            } else {
+                editing.document().is_some()
+            });
+        });
+    }
+}
+
+/// Read an image outside the main loop, then add it or put it in place of the
+/// selected one.
+fn open_image(path: PathBuf, replace: bool, editing: &Store<Editing>, toasts: &adw::ToastOverlay) {
+    let editing = editing.clone();
+    let toasts = toasts.downgrade();
+    glib::spawn_future_local(async move {
+        let Ok(loaded) = gio::spawn_blocking(move || load_image(&path)).await else {
+            // The thread panicked, which the panic hook has reported.
+            return;
+        };
+        match loaded {
+            Ok(loaded) => editing.update(|editing| {
+                if replace {
+                    editing.replace_image(loaded);
+                } else {
+                    editing.add_image(loaded);
+                }
+            }),
+            Err(error) => {
+                let advice = error.help().map(|help| help.to_string());
+                let toast = adw::Toast::builder()
+                    // A file name must not be parsed as markup.
+                    .use_markup(false)
+                    .title(format!("{error}. {}", advice.unwrap_or_default()))
+                    .build();
+                if let Some(toasts) = toasts.upgrade() {
+                    toasts.add_toast(toast);
+                }
+            }
+        }
+    });
+}
+
+fn add_edit_shortcuts(window: &adw::ApplicationWindow) {
+    let shortcuts = gtk::ShortcutController::new();
+    for (trigger, action) in EDIT_SHORTCUTS {
+        shortcuts.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string(trigger),
+            Some(gtk::NamedAction::new(action)),
+        ));
+    }
+    window.add_controller(shortcuts);
+}
+
 fn add_new_label_action(
     window: &adw::ApplicationWindow,
     printers: &Controller,
@@ -315,6 +497,8 @@ fn header(title: &adw::WindowTitle, inspector_button: &gtk::ToggleButton) -> adw
 
     let menu = gio::Menu::new();
     menu.append(Some("_New Label"), Some("win.new"));
+    menu.append(Some("_Undo"), Some("win.undo"));
+    menu.append(Some("Re_do"), Some("win.redo"));
     menu.append(Some("_Properties"), Some("win.toggle-inspector"));
     menu.append(Some("Zoom _In"), Some("win.zoom-in"));
     menu.append(Some("Zoom _Out"), Some("win.zoom-out"));
@@ -415,13 +599,11 @@ fn add_actions(
     ));
     window.add_action(&about);
 
-    // Declared now so that their buttons and shortcuts exist; they stay disabled
-    // until printing and editing are implemented.
-    for name in ["print", "add-image"] {
-        let action = gio::SimpleAction::new(name, None);
-        action.set_enabled(false);
-        window.add_action(&action);
-    }
+    // Declared now so that its button and shortcut exist; it stays disabled
+    // until printing is implemented.
+    let print = gio::SimpleAction::new("print", None);
+    print.set_enabled(false);
+    window.add_action(&print);
 }
 
 #[cfg(test)]
@@ -429,6 +611,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::document::{Align, FontSize, Orientation, Rect, Text};
     use crate::printer::{Details, Problem, Tape};
     use crate::ui::test_support::{FakePrinters, application, found, wait_until};
 
@@ -471,6 +654,16 @@ mod tests {
         fn page(&self) -> Option<glib::GString> {
             self.0.pages.visible_child_name()
         }
+    }
+
+    fn mm(value: f64) -> Length {
+        Length::from_mm(value)
+    }
+
+    fn size_of(open: &Open) -> String {
+        let editing = open.0.editing.snapshot();
+        let document = editing.document().expect("open");
+        format!("{} × {}", document.width, document.length)
     }
 
     impl Drop for Open {
@@ -524,10 +717,7 @@ mod tests {
 
         open.activate("new");
 
-        assert_eq!(
-            open.0.inspector.label_size.subtitle().as_deref(),
-            Some(size)
-        );
+        assert_eq!(size_of(&open), size);
     }
 
     #[gtk::test]
@@ -537,65 +727,271 @@ mod tests {
 
         open.activate("new");
 
-        assert_eq!(
-            open.0.inspector.label_size.subtitle().as_deref(),
-            Some("12 mm × 50 mm")
-        );
+        assert_eq!(size_of(&open), "12 mm × 50 mm");
     }
 
     #[gtk::test]
-    fn unimplemented_commands_cannot_be_used() {
+    fn printing_cannot_be_used_yet() {
         let open = Open::new();
         open.activate("new");
 
-        for action in ["print", "add-image"] {
-            assert!(!open.enabled(action), "{action}");
-        }
+        assert!(!open.enabled("print"));
     }
 
     #[gtk::test]
-    fn the_editing_commands_need_a_label() {
+    fn commands_are_enabled_when_they_apply() {
         let open = Open::new();
-        let actions = ["add-text", "zoom-in", "zoom-out", "zoom-fit"];
-        for action in actions {
+        let label = ["add-text", "add-image", "zoom-in", "zoom-out", "zoom-fit"];
+        let selection = [
+            "delete",
+            "duplicate",
+            "bring-to-front",
+            "send-to-back",
+            "edit-text",
+        ];
+        let others = ["undo", "redo", "replace-image"];
+        for action in label.iter().chain(&selection).chain(&others) {
             assert!(!open.enabled(action), "{action}");
         }
 
         open.activate("new");
-
-        for action in actions {
+        for action in label {
             assert!(open.enabled(action), "{action}");
         }
+        assert!(!open.enabled("delete"));
+
+        open.activate("add-text");
+        for action in selection {
+            assert!(open.enabled(action), "{action}");
+        }
+        assert!(open.enabled("undo"));
+        assert!(!open.enabled("replace-image"));
+        open.activate("undo");
+        assert!(open.enabled("redo"));
+        assert!(!open.enabled("delete"));
+    }
+
+    /// A label with one selected text.
+    fn with_text() -> Open {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-text");
+        open
+    }
+
+    fn text(open: &Open) -> Text {
+        match open
+            .0
+            .editing
+            .snapshot()
+            .selected()
+            .map(|o| o.content.clone())
+        {
+            Some(Content::Text(text)) => text,
+            other => panic!("a selected text, not {other:?}"),
+        }
     }
 
     #[gtk::test]
-    fn the_inspector_describes_the_selected_text() {
+    fn the_inspector_shows_the_settings_of_the_selection() {
         let open = Open::new();
         open.activate("new");
         let inspector = &open.0.inspector;
-        assert!(!inspector.selection.is_visible());
+        let shown = || {
+            [
+                &inspector.label.size,
+                &inspector.text.group,
+                &inspector.image.group,
+                &inspector.geometry.group,
+            ]
+            .map(|group| group.is_visible())
+        };
+        assert_eq!(shown(), [true, false, false, false]);
 
         open.activate("add-text");
 
-        assert!(inspector.selection.is_visible());
-        assert_eq!(inspector.kind.subtitle().as_deref(), Some("Text"));
-        let before = inspector.position.subtitle();
-        assert!(
-            inspector
-                .size
-                .subtitle()
-                .is_some_and(|size| size.starts_with("20 mm"))
+        assert_eq!(shown(), [false, true, false, true]);
+    }
+
+    #[gtk::test]
+    fn the_text_fields_change_the_text() {
+        let open = with_text();
+        let fields = &open.0.inspector.text;
+
+        fields.content.buffer().set_text("Port 1\nRack B");
+        fields.bold.set_active(true);
+        fields.italic.set_active(true);
+        fields.underline.set_active(true);
+        fields.align.set_selected(2);
+        fields.fit.set_active(false);
+        fields.size.set_value(9.5);
+
+        let text = text(&open);
+        assert_eq!(text.content, "Port 1\nRack B");
+        assert!(text.bold && text.italic && text.underline);
+        assert_eq!(text.align, Align::Right);
+        assert_eq!(text.size, Some(FontSize::from_points(9.5)));
+        assert!(fields.size.is_sensitive());
+    }
+
+    #[gtk::test]
+    fn a_font_of_the_system_can_be_chosen() {
+        let open = with_text();
+        let font = &open.0.inspector.text.font;
+        let fonts = || font.model().map_or(0, |model| model.n_items());
+        wait_until("the fonts are listed", || fonts() > 1);
+        // Listing them left the text on the default font.
+        assert_eq!(text(&open).font, "");
+
+        font.set_selected(1);
+        assert_ne!(text(&open).font, "");
+        font.set_selected(0);
+        assert_eq!(text(&open).font, "");
+    }
+
+    #[gtk::test]
+    fn the_fields_follow_the_text_without_changing_it() {
+        let open = with_text();
+        let fields = &open.0.inspector.text;
+        fields.content.buffer().set_text("Typed");
+        fields.bold.set_active(true);
+        let history = open.0.editing.snapshot().can_redo();
+
+        open.activate("undo");
+
+        assert!(!history);
+        assert!(!fields.bold.is_active());
+        // Showing the old value did not count as a new change.
+        assert!(open.0.editing.snapshot().can_redo());
+    }
+
+    #[gtk::test]
+    fn the_cursor_stays_where_the_user_types() {
+        let open = with_text();
+        let buffer = open.0.inspector.text.content.buffer();
+        buffer.set_text("Port");
+        buffer.place_cursor(&buffer.iter_at_offset(1));
+
+        buffer.insert_at_cursor("a");
+
+        assert_eq!(text(&open).content, "Paort");
+        assert_eq!(buffer.cursor_position(), 2);
+    }
+
+    #[gtk::test]
+    fn the_geometry_fields_move_resize_and_rotate() {
+        let open = with_text();
+        let fields = &open.0.inspector.geometry;
+        let frame = || open.0.editing.snapshot().selected().cloned().expect("kept");
+
+        fields.x.set_value(3.0);
+        fields.y.set_value(2.0);
+        fields.width.set_value(12.0);
+        fields.height.set_value(6.0);
+        fields.rotation.set_value(90.0);
+
+        assert_eq!(
+            frame().frame,
+            Rect::new(mm(3.0), mm(2.0), mm(12.0), mm(6.0))
         );
+        assert_eq!(frame().rotation.degrees(), 90);
+    }
 
-        open.0
-            .canvas
-            .key(gtk::gdk::Key::Right, gtk::gdk::ModifierType::empty());
-        assert_ne!(inspector.position.subtitle(), before);
+    #[gtk::test]
+    fn showing_a_rounded_position_does_not_move_the_object() {
+        let open = with_text();
+        let before = open.0.editing.snapshot().selected().cloned();
 
-        open.0
-            .canvas
-            .key(gtk::gdk::Key::Escape, gtk::gdk::ModifierType::empty());
-        assert!(!inspector.selection.is_visible());
+        open.0.editing.update(|_| ());
+
+        assert_eq!(open.0.editing.snapshot().selected().cloned(), before);
+    }
+
+    #[gtk::test]
+    fn the_label_fields_change_the_label() {
+        let open = Open::new();
+        open.activate("new");
+        let fields = &open.0.inspector.label;
+        let document = || {
+            let editing = open.0.editing.snapshot();
+            editing.document().cloned().expect("open")
+        };
+
+        fields.length.set_value(80.0);
+        fields.orientation.set_selected(1);
+        fields.sides[0].set_value(3.0);
+        let widest = fields.tape.model().map_or(0, |model| model.n_items()) - 1;
+        fields.tape.set_selected(widest);
+
+        assert_eq!(document().length, mm(80.0));
+        assert_eq!(document().orientation, Orientation::Vertical);
+        assert_eq!(document().margins.top, mm(3.0));
+        assert_eq!(Some(document().width), Media::all().last().map(|m| m.width));
+    }
+
+    #[gtk::test]
+    fn a_problem_is_listed_with_what_to_do_and_leads_to_its_object() {
+        let open = with_text();
+        let problems = &open.0.inspector.problems;
+        assert!(!problems.group.is_visible());
+
+        open.0.inspector.geometry.x.set_value(45.0);
+        open.0.editing.update(|editing| editing.select(None));
+
+        assert!(problems.group.is_visible());
+        let row = problems.rows.borrow()[0].clone();
+        assert!(row.title().starts_with("Object 1 extends outside"));
+        assert!(row.subtitle().is_some_and(|help| help.contains("longer")));
+        row.emit_by_name::<()>("activated", &[]);
+        wait_until("the object is selected", || {
+            open.0.editing.snapshot().selected().is_some()
+        });
+    }
+
+    fn file(name: &str, content: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join(name);
+        std::fs::write(&path, content).expect("written");
+        (directory, path)
+    }
+
+    #[gtk::test]
+    fn an_image_file_is_added_then_replaced() {
+        let open = Open::new();
+        open.activate("new");
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+            <rect width="8" height="8"/></svg>"#;
+        let (_first, logo) = file("logo.svg", svg);
+        let (_second, other) = file("other.svg", svg);
+        let source = &open.0.inspector.image.source;
+
+        open_image(logo, false, &open.0.editing, &open.0.toasts);
+        wait_until("the image is added", || {
+            source.subtitle().is_some_and(|name| name == "logo.svg")
+        });
+        assert!(open.0.inspector.image.group.is_visible());
+        assert!(open.enabled("replace-image"));
+
+        open_image(other, true, &open.0.editing, &open.0.toasts);
+        wait_until("the image is replaced", || {
+            source.subtitle().is_some_and(|name| name == "other.svg")
+        });
+    }
+
+    #[gtk::test]
+    fn an_unreadable_image_is_announced_and_adds_nothing() {
+        let open = Open::new();
+        open.activate("new");
+        let (_directory, path) = file("notes.txt", b"text");
+        // The toast is the only child the overlay gains.
+        let children = || open.0.toasts.observe_children().n_items();
+        let before = children();
+
+        open_image(path, false, &open.0.editing, &open.0.toasts);
+
+        wait_until("the toast is shown", || children() > before);
+        let editing = open.0.editing.snapshot();
+        assert!(editing.document().is_some_and(|d| d.objects().is_empty()));
     }
 
     #[gtk::test]
@@ -641,6 +1037,20 @@ mod tests {
             horizontal.upper() > horizontal.page_size() * 2.0
                 && (middle - horizontal.upper() / 2.0).abs() < 4.0
         });
+    }
+
+    #[gtk::test]
+    fn the_inspector_follows_the_keyboard_on_the_canvas() {
+        let open = with_text();
+        let fields = &open.0.inspector.geometry;
+        let before = fields.x.value();
+        let press = |key| open.0.canvas.key(key, gtk::gdk::ModifierType::empty());
+
+        press(gtk::gdk::Key::Right);
+        assert!(fields.x.value() > before);
+
+        press(gtk::gdk::Key::Escape);
+        assert!(!fields.group.is_visible());
     }
 
     #[gtk::test]

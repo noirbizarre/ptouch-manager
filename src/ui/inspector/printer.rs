@@ -1,91 +1,16 @@
-//! The properties inspector: the settings of the label and the selected printer.
+//! The printers and the state of the selected one.
 
 use std::cell::RefCell;
 
 use adw::prelude::*;
 use adw::{glib, gtk};
 
-use super::canvas;
-use super::printers::Controller;
-use super::store::Store;
-use crate::editor::Editor;
+use super::row;
 use crate::printer::{Printer, Printers, State};
-
-/// The page and the rows that follow the editor, for the tests to read.
-// Only `page` is used outside the tests.
-#[cfg_attr(not(test), expect(dead_code))]
-pub(super) struct Inspector {
-    pub(super) page: adw::PreferencesPage,
-    pub(super) label_size: adw::ActionRow,
-    pub(super) selection: adw::PreferencesGroup,
-    pub(super) kind: adw::ActionRow,
-    pub(super) position: adw::ActionRow,
-    pub(super) size: adw::ActionRow,
-}
-
-pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspector {
-    let label = adw::PreferencesGroup::builder().title("Label").build();
-    let label_size = row("Size", "");
-    label.add(&label_size);
-
-    let selection = adw::PreferencesGroup::builder().title("Selection").build();
-    let kind = row("Type", "");
-    let position = row("Position", "");
-    let size = row("Size", "");
-    for row in [&kind, &position, &size] {
-        selection.add(row);
-    }
-
-    editor.subscribe(glib::clone!(
-        #[weak]
-        label_size,
-        #[weak]
-        selection,
-        #[weak]
-        kind,
-        #[weak]
-        position,
-        #[weak]
-        size,
-        move |editor| {
-            if let Some(document) = editor.document() {
-                label_size.set_subtitle(&format!("{} × {}", document.width, document.length));
-            }
-            let object = editor.selected();
-            selection.set_visible(object.is_some());
-            let Some(object) = object else { return };
-            let frame = object.frame;
-            kind.set_subtitle(canvas::kind(object));
-            position.set_subtitle(&format!(
-                "Left {}, top {}",
-                frame.x.rounded(),
-                frame.y.rounded()
-            ));
-            size.set_subtitle(&format!(
-                "{} × {}",
-                frame.width.rounded(),
-                frame.height.rounded()
-            ));
-        }
-    ));
-
-    let page = adw::PreferencesPage::new();
-    page.add(&label);
-    page.add(&selection);
-    page.add(&printer_list(controller));
-    page.add(&details(controller));
-    Inspector {
-        page,
-        label_size,
-        selection,
-        kind,
-        position,
-        size,
-    }
-}
+use crate::ui::printers::Controller;
 
 /// One radio row per printer.
-fn printer_list(controller: &Controller) -> adw::PreferencesGroup {
+pub(super) fn printer_list(controller: &Controller) -> adw::PreferencesGroup {
     let refresh = gtk::Button::builder()
         .icon_name("view-refresh-symbolic")
         .tooltip_text("Refresh (F5)")
@@ -204,7 +129,7 @@ fn rows(controller: &Controller, entries: &[Entry]) -> Vec<gtk::Widget> {
 }
 
 /// The state of the selected printer.
-fn details(controller: &Controller) -> adw::PreferencesGroup {
+pub(super) fn details(controller: &Controller) -> adw::PreferencesGroup {
     let status = row("Status", "");
     let tape = row("Tape", "");
     let connection = row("Connection", "");
@@ -238,14 +163,4 @@ fn details(controller: &Controller) -> adw::PreferencesGroup {
         }
     ));
     group
-}
-
-fn row(title: &str, subtitle: &str) -> adw::ActionRow {
-    adw::ActionRow::builder()
-        // Printer and error texts must not be parsed as markup.
-        .use_markup(false)
-        .title(title)
-        .subtitle(subtitle)
-        .subtitle_selectable(true)
-        .build()
 }

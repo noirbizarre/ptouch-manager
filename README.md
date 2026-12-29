@@ -18,9 +18,9 @@
 A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux,
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
 It detects Brother P-touch printers on USB and shows their status and tape. A new
-label takes the width of the installed tape and is 50 mm long. You can add text
-boxes, then select, move and resize them. You cannot change their content, add
-images or print yet.
+label takes the width of the installed tape and is 50 mm long. You can add texts
+and images, select, move, resize, rotate, duplicate and delete them, and change
+the settings of the label. You cannot print or save a label yet.
 
 ## Installation
 
@@ -41,6 +41,9 @@ ptouch-manager
 | Shortcut | Action |
 |---|---|
 | `Ctrl+N` | New label |
+| `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo or redo |
+| `Delete` | Delete the selected object |
+| `Ctrl+D` | Duplicate the selected object |
 | `F5` | Refresh the printers |
 | `F9` | Show or hide the properties |
 | `Ctrl++`, `Ctrl+-` | Zoom in or out |
@@ -52,6 +55,9 @@ ptouch-manager
 ## Label canvas
 
 Click an object to select it, drag it to move it, and drag a handle to resize it.
+An image keeps its proportions. Double-click a text to edit its content, and
+right-click an object to duplicate, delete or reorder it. The properties show the
+settings of the selected object, or those of the label when nothing is selected.
 `Ctrl` with the mouse wheel zooms around the pointer. With the canvas focused:
 
 | Key | Action |
@@ -60,6 +66,8 @@ Click an object to select it, drag it to move it, and drag a handle to resize it
 | Arrows | Move the selected object by 1 mm |
 | `Shift` + arrows | Move it by 0.1 mm |
 | `Alt` + arrows | Resize it by 1 mm |
+| `Enter` | Edit the content of the selected text |
+| `Menu`, `Shift+F10` | Open the menu of the selected object |
 | `Escape` | Deselect |
 
 ## USB access

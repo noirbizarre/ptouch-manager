@@ -9,8 +9,10 @@ use miette::Diagnostic;
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::document::{DOCUMENT_VERSION, LabelDocument, LabelElement, LabelObject};
 use ptouch_render::document::{ObjectContent, render_document};
+use ptouch_render::image_loader::{self, ImageLoadOptions};
 use ptouch_render::layout::{ContentBox, PositionMode, TextBox, VerticalAlign};
 use ptouch_render::styled_text::{StyleSpan, TextStyle};
+use ptouch_render::surface::RasterLayer;
 use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRenderer};
 use thiserror::Error;
 
@@ -139,12 +141,12 @@ impl Document {
             rotation: f32::from((object.rotation.degrees() + turn) % 360),
             flip_h: false,
             flip_v: false,
-            content: content(&object.content),
+            content: content(&object.content, frame.height, media.dpi),
         }
     }
 }
 
-fn content(content: &Content) -> ObjectContent {
+fn content(content: &Content, height: Length, dpi: u16) -> ObjectContent {
     match content {
         Content::Text(text) => ObjectContent::Text {
             content: text.content.clone(),
@@ -159,16 +161,39 @@ fn content(content: &Content) -> ObjectContent {
             vertical: false,
             effect: TextEffect::None,
         },
-        Content::Image(image) => ObjectContent::Image {
-            path: None,
-            image_data: image.data.to_vec(),
-            bitmap: None,
-            // A transparent logo must not blank what is behind it.
-            preserve_alpha: true,
-            coverage: None,
-            tone: Default::default(),
-        },
+        Content::Image(image) => {
+            let (bitmap, coverage) = drawing(&image.data, height.dots(dpi).max(1) as u32)
+                .map_or((None, None), |layer| {
+                    (Some(layer.ink), layer.coverage.map(Box::new))
+                });
+            ObjectContent::Image {
+                path: None,
+                image_data: image.data.to_vec(),
+                bitmap,
+                // A transparent logo must not blank what is behind it.
+                preserve_alpha: true,
+                coverage,
+                tone: Default::default(),
+            }
+        }
     }
+}
+
+/// A vector image drawn `height` dots tall. Left to itself, the engine draws it
+/// at the size the file declares and enlarges the dots, so that a small logo
+/// prints as blocks. `None` for other images, and for a file it cannot read,
+/// which the engine then reports.
+fn drawing(data: &[u8], height: u32) -> Option<RasterLayer> {
+    let text = data.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(data);
+    let vector = text.trim_ascii_start().starts_with(b"<") || data.starts_with(&[0x1f, 0x8b]);
+    if !vector {
+        return None;
+    }
+    let options = ImageLoadOptions {
+        target_height: Some(height),
+        ..ImageLoadOptions::default()
+    };
+    image_loader::load_layer_from_reader(data, &options).ok()
 }
 
 /// The engine sets the font and style of a text through spans: one covers it all.
@@ -206,12 +231,35 @@ mod tests {
     /// A black square as SVG: no fixture file, and no font to depend on.
     fn black_square() -> Content {
         Content::Image(Image {
+            name: String::new(),
             data: Arc::new(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
                 <rect width="64" height="64" fill="black"/></svg>"#
                     .to_vec(),
             ),
         })
+    }
+
+    #[test]
+    fn a_small_vector_image_is_drawn_at_the_size_of_its_box() {
+        // A triangle below the diagonal, in a file 4 units wide.
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+            <path d="M0 0 L4 4 L0 4 Z" fill="black"/></svg>"#;
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(
+            frame(0, 0, 64, 64),
+            Content::Image(Image {
+                name: String::new(),
+                data: Arc::new(svg.to_vec()),
+            }),
+        );
+
+        let bitmap = render(&document);
+
+        // Both dots are in the first unit of the file: drawn at its own size,
+        // they would be alike.
+        assert!(bitmap.get_pixel(4, 12));
+        assert!(!bitmap.get_pixel(12, 4));
     }
 
     fn media() -> Media {
@@ -391,6 +439,7 @@ mod tests {
         document.add(
             frame(10, 10, 20, 20),
             Content::Image(Image {
+                name: String::new(),
                 data: Arc::new(b"not an image".to_vec()),
             }),
         );
