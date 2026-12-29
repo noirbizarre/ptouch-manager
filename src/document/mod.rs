@@ -20,7 +20,9 @@ pub(crate) use file::{EXTENSION, FileError, file_name, load as load_label, save 
 pub(crate) use format::FormatError;
 pub(crate) use load::{LoadError, Loaded, load as load_image};
 pub(crate) use media::Media;
-pub(crate) use object::{Align, Content, Image, Object, ObjectId, Rect, Text};
+pub(crate) use object::{
+    Align, Content, Fill, Image, Line, Object, ObjectId, Pattern, Rect, Shape, ShapeKind, Text,
+};
 pub(crate) use render::RenderError;
 pub(crate) use units::{FontSize, Length, Rotation};
 pub(crate) use validate::Issue;

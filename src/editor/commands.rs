@@ -2,7 +2,8 @@
 
 use super::{Editor, drag, kept_on};
 use crate::document::{
-    Content, Document, Image, Length, Loaded, Object, ObjectId, Rect, Rotation, Text,
+    Content, Document, Fill, Image, Length, Line, Loaded, Object, ObjectId, Pattern, Rect,
+    Rotation, Shape, ShapeKind, Text,
 };
 
 /// The box of a new text, when the label has the room.
@@ -42,6 +43,51 @@ impl TextField {
             Self::Content(_) => Some("content"),
             Self::Size(Some(_)) => Some("font size"),
             _ => None,
+        }
+    }
+}
+
+/// The length of a new line and the side of a new shape, when there is room.
+const NEW_LINE_LENGTH: Length = Length::from_um(20_000);
+const NEW_SHAPE_SIDE: Length = Length::from_um(8_000);
+/// Thick enough to print as more than a row or two of dots at 180 dpi.
+const NEW_STROKE: Length = Length::from_um(500);
+/// The thinnest line: below, it would round to nothing.
+const MIN_STROKE: Length = Length::from_um(100);
+
+/// A setting of a line or a shape, with its new value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StrokeField {
+    /// The thickness of a line, or of the outline of a shape.
+    Thickness(Length),
+    Pattern(Pattern),
+    Fill(Fill),
+}
+
+impl StrokeField {
+    fn apply(self, object: &mut Object) {
+        match (&mut object.content, self) {
+            (Content::Line(_), Self::Thickness(value)) => {
+                let value = value.max(MIN_STROKE);
+                // Around the same axis.
+                object.frame.y = object.frame.y + (object.frame.height - value).half();
+                object.frame.height = value;
+            }
+            (Content::Line(line), Self::Pattern(value)) => line.pattern = value,
+            (Content::Shape(shape), Self::Thickness(value)) => {
+                // Without outline nor fill there would be nothing to see.
+                if value > Length::ZERO || shape.fill != Fill::None {
+                    shape.outline = value.max(Length::ZERO);
+                }
+            }
+            (Content::Shape(shape), Self::Pattern(value)) => shape.pattern = value,
+            (Content::Shape(shape), Self::Fill(value)) => {
+                shape.fill = value;
+                if value == Fill::None && shape.outline == Length::ZERO {
+                    shape.outline = NEW_STROKE;
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -113,6 +159,46 @@ impl Editor {
             added = Some(place(document, centred(room, width, height), text));
         });
         self.select(added.or(self.selected));
+    }
+
+    /// Add a line in the middle of the label and select it.
+    pub(crate) fn add_line(&mut self) {
+        self.add(Content::Line(Line::default()), |room| {
+            (NEW_LINE_LENGTH.min(room.width).max(CASCADE), NEW_STROKE)
+        });
+    }
+
+    /// Add an outlined shape in the middle of the label and select it.
+    pub(crate) fn add_shape(&mut self, kind: ShapeKind) {
+        let shape = Shape {
+            kind,
+            outline: NEW_STROKE,
+            pattern: Pattern::Solid,
+            fill: Fill::None,
+        };
+        self.add(Content::Shape(shape), |room| {
+            // As wide as high: a square and a circle come first.
+            let side = NEW_SHAPE_SIDE.min(room.width).min(room.height).max(CASCADE);
+            (side, side)
+        });
+    }
+
+    fn add(&mut self, content: Content, size: impl FnOnce(Rect) -> (Length, Length)) {
+        let mut added = None;
+        self.change(None, |document| {
+            let room = room(document);
+            let (width, height) = size(room);
+            added = Some(place(document, centred(room, width, height), content));
+        });
+        self.select(added.or(self.selected));
+    }
+
+    pub(crate) fn set_stroke(&mut self, field: StrokeField) {
+        let group = match field {
+            StrokeField::Thickness(_) => Some((self.selected, "thickness")),
+            StrokeField::Pattern(_) | StrokeField::Fill(_) => None,
+        };
+        self.change_selected(group, |object| field.apply(object));
     }
 
     /// Add an image as large as the margins allow and select it.
@@ -257,6 +343,11 @@ impl Editor {
     pub(crate) fn grow(&mut self, width: Length, height: Length) {
         self.change_selected(Some((self.selected, "grow")), |object| {
             let proportional = matches!(object.content, Content::Image(_));
+            // The height of a line is its thickness, set on its own.
+            let height = match object.content {
+                Content::Line(_) => Length::ZERO,
+                _ => height,
+            };
             object.frame = drag::grown(object.frame, object.rotation, width, height, proportional);
         });
     }

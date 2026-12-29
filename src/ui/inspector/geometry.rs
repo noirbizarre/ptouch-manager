@@ -4,7 +4,7 @@ use adw::glib;
 use adw::prelude::*;
 
 use super::{Guard, icon_button, show_length, show_number, spin};
-use crate::document::Length;
+use crate::document::{Content, Length};
 use crate::editor::Editor;
 use crate::ui::store::Store;
 
@@ -94,6 +94,10 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
             let object = editor.selected();
             group.set_visible(object.is_some());
             let Some(object) = object else { return };
+            // The height of a line is its thickness, shown with its settings.
+            let line = matches!(object.content, Content::Line(_));
+            width.set_title(if line { "Length (mm)" } else { "Width (mm)" });
+            height.set_visible(!line);
             guard.show(|| {
                 show_length(&x, object.frame.x);
                 show_length(&y, object.frame.y);

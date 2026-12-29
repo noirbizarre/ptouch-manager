@@ -11,12 +11,17 @@ use ptouch_render::document::{DOCUMENT_VERSION, LabelDocument, LabelElement, Lab
 use ptouch_render::document::{ObjectContent, render_document};
 use ptouch_render::image_loader::{self, ImageLoadOptions};
 use ptouch_render::layout::{ContentBox, PositionMode, TextBox, VerticalAlign};
+use ptouch_render::shape::{self, ShapeFill, ShapeStyle};
+use ptouch_render::stroke::{PatternKind, StrokePattern};
 use ptouch_render::styled_text::{StyleSpan, TextStyle};
 use ptouch_render::surface::RasterLayer;
 use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRenderer};
 use thiserror::Error;
 
-use super::{Align, Content, Document, Issue, Length, Media, Object, Orientation, Rect, Text};
+use super::{
+    Align, Content, Document, Fill, Issue, Length, Media, Object, Orientation, Pattern, Rect,
+    ShapeKind, Text,
+};
 
 #[derive(Debug, Error, Diagnostic)]
 pub(crate) enum RenderError {
@@ -195,6 +200,37 @@ fn content(content: &Content, height: Length, dpi: u16) -> ObjectContent {
                 tone: Default::default(),
             }
         }
+        Content::Line(line) => ObjectContent::Line {
+            pattern: stroke(line.pattern),
+        },
+        Content::Shape(shape) => ObjectContent::Shape {
+            style: ShapeStyle {
+                kind: match shape.kind {
+                    ShapeKind::Rectangle => shape::ShapeKind::Rectangle,
+                    ShapeKind::Ellipse => shape::ShapeKind::Ellipse,
+                    ShapeKind::Triangle => shape::ShapeKind::Triangle,
+                },
+                fill: match shape.fill {
+                    Fill::None => ShapeFill::None,
+                    Fill::Black => ShapeFill::Ink,
+                    Fill::White => ShapeFill::Paper,
+                },
+                stroke_width_mm: shape.outline.mm(),
+                pattern: stroke(shape.pattern),
+            },
+        },
+    }
+}
+
+fn stroke(pattern: Pattern) -> StrokePattern {
+    StrokePattern {
+        kind: match pattern {
+            Pattern::Solid => PatternKind::Solid,
+            Pattern::Dashed => PatternKind::Dashed,
+            Pattern::Dotted => PatternKind::Dotted,
+        },
+        // The lengths of the engine's own default.
+        ..StrokePattern::default()
     }
 }
 
@@ -245,7 +281,7 @@ mod tests {
 
     use super::*;
     use crate::document::tests::{mm, rect, text};
-    use crate::document::{FontSize, Image, Rotation};
+    use crate::document::{FontSize, Image, Line, Rotation, Shape};
 
     /// A black square as SVG: no fixture file, and no font to depend on.
     fn black_square() -> Content {
@@ -275,6 +311,83 @@ mod tests {
         let [fine_left, fine_top, fine_right, fine_bottom] = ink(&fine).expect("ink");
         assert!(fine_left.abs_diff(left * 2) <= 2 && fine_right.abs_diff(right * 2) <= 2);
         assert!(fine_top.abs_diff(top) <= 1 && fine_bottom.abs_diff(bottom) <= 1);
+    }
+
+    fn shape(kind: ShapeKind, outline: u32, fill: Fill) -> Content {
+        Content::Shape(Shape {
+            kind,
+            outline: dots(outline),
+            pattern: Pattern::Solid,
+            fill,
+        })
+    }
+
+    #[rstest]
+    #[case::rectangle(ShapeKind::Rectangle, true, true, 10)]
+    #[case::ellipse(ShapeKind::Ellipse, false, false, 10)]
+    #[case::triangle(ShapeKind::Triangle, false, true, 11)]
+    fn a_filled_shape_covers_its_part_of_the_frame(
+        #[case] kind: ShapeKind,
+        #[case] top_left: bool,
+        #[case] bottom_left: bool,
+        #[case] top: u32,
+    ) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(10, 10, 40, 40), shape(kind, 0, Fill::Black));
+
+        let bitmap = render(&document);
+
+        assert_eq!(bitmap.get_pixel(11, 11), top_left);
+        assert_eq!(bitmap.get_pixel(11, 48), bottom_left);
+        assert!(bitmap.get_pixel(30, 30));
+        assert_eq!(ink(&bitmap), Some([10, top, 50, 50]));
+    }
+
+    #[test]
+    fn an_outline_leaves_the_middle_empty() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(
+            frame(10, 10, 40, 40),
+            shape(ShapeKind::Rectangle, 3, Fill::None),
+        );
+
+        let bitmap = render(&document);
+
+        assert!(bitmap.get_pixel(10, 30) && bitmap.get_pixel(12, 30));
+        assert!(!bitmap.get_pixel(30, 30));
+        assert_eq!(ink(&bitmap), Some([10, 10, 50, 50]));
+    }
+
+    #[test]
+    fn a_white_shape_hides_what_is_behind_it() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(10, 10, 40, 40), black_square());
+        document.add(
+            frame(20, 20, 20, 20),
+            shape(ShapeKind::Rectangle, 0, Fill::White),
+        );
+
+        let bitmap = render(&document);
+
+        assert!(bitmap.get_pixel(15, 15));
+        assert!(!bitmap.get_pixel(30, 30));
+    }
+
+    #[rstest]
+    #[case::solid(Pattern::Solid, false)]
+    #[case::dashed(Pattern::Dashed, true)]
+    #[case::dotted(Pattern::Dotted, true)]
+    fn a_line_fills_its_frame_with_its_pattern(#[case] pattern: Pattern, #[case] broken: bool) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(10, 30, 100, 4), Content::Line(Line { pattern }));
+
+        let bitmap = render(&document);
+
+        let [left, top, right, bottom] = ink(&bitmap).expect("ink");
+        assert_eq!((left, top, bottom), (10, 30, 34));
+        // A pattern may end on a gap.
+        assert!((101..=110).contains(&right), "{right}");
+        assert_eq!((10..right).any(|x| !bitmap.get_pixel(x, 32)), broken);
     }
 
     #[test]

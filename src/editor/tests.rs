@@ -1,5 +1,5 @@
 use super::*;
-use crate::document::{Image, Loaded, Media, Orientation, Text};
+use crate::document::{Fill, Image, Loaded, Media, Orientation, Rotation, ShapeKind, Text};
 
 fn mm(value: f64) -> Length {
     Length::from_mm(value)
@@ -72,8 +72,8 @@ fn dragging_an_object_moves_it() {
     editor.select(None);
 
     editor.press(view(), from);
-    editor.drag(view(), 50.0, 0.0);
-    editor.drag(view(), 30.0, 0.0);
+    editor.drag(view(), 50.0, 0.0, false);
+    editor.drag(view(), 30.0, 0.0, false);
     editor.release();
 
     assert_eq!(frame(&editor).x, start.x + mm(3.0));
@@ -89,7 +89,7 @@ fn dragging_a_handle_of_the_selected_object_resizes_it() {
 
     editor.press(view(), right);
     assert!(editor.resizing(editor.selected().expect("kept").id()));
-    editor.drag(view(), 40.0, 0.0);
+    editor.drag(view(), 40.0, 0.0, false);
     editor.release();
 
     assert_eq!(frame(&editor).width, start.width + mm(4.0));
@@ -104,7 +104,7 @@ fn a_click_that_trembles_moves_nothing() {
     let start = frame(&editor);
 
     editor.press(view(), middle(&editor));
-    editor.drag(view(), 0.5, 0.5);
+    editor.drag(view(), 0.5, 0.5, false);
 
     assert_eq!(frame(&editor), start);
 }
@@ -115,7 +115,7 @@ fn pressing_beside_every_object_deselects() {
     editor.add_text();
 
     editor.press(view(), Point { x: 1.0, y: 1.0 });
-    editor.drag(view(), 30.0, 30.0);
+    editor.drag(view(), 30.0, 30.0, false);
 
     assert!(editor.selected().is_none());
 }
@@ -226,7 +226,7 @@ fn an_image_keeps_its_proportions_whatever_resizes_it() {
         view(),
         view().to_screen(start.right(), start.y + start.height.half()),
     );
-    editor.drag(view(), 30.0, 0.0);
+    editor.drag(view(), 30.0, 0.0, false);
     editor.release();
     assert!((ratio(&editor) - 2.0).abs() < 0.01);
 }
@@ -302,7 +302,7 @@ fn typing_is_undone_at_once_and_each_switch_alone() {
 
     let text = |editor: &Editor| match &editor.selected().expect("selected").content {
         Content::Text(text) => text.clone(),
-        Content::Image(_) => panic!("a text"),
+        _ => panic!("a text"),
     };
     editor.undo();
     assert_eq!(
@@ -342,8 +342,8 @@ fn a_whole_gesture_is_one_step() {
     let start = frame(&editor);
 
     editor.press(view(), middle(&editor));
-    editor.drag(view(), 20.0, 0.0);
-    editor.drag(view(), 40.0, 0.0);
+    editor.drag(view(), 20.0, 0.0, false);
+    editor.drag(view(), 40.0, 0.0, false);
     editor.release();
     editor.undo();
 
@@ -459,7 +459,7 @@ fn a_command_given_during_a_gesture_comes_after_it() {
     editor.add_text();
     let start = frame(&editor);
     editor.press(view(), middle(&editor));
-    editor.drag(view(), 40.0, 0.0);
+    editor.drag(view(), 40.0, 0.0, false);
     let moved = frame(&editor);
 
     editor.delete();
@@ -539,4 +539,130 @@ fn a_write_of_a_label_since_replaced_is_forgotten() {
     editor.saved(label, std::rc::Rc::new(written), "old.ptlabel".into());
 
     assert_eq!(editor.file(), None);
+}
+
+#[rstest::rstest]
+#[case::line(None)]
+#[case::rectangle(Some(ShapeKind::Rectangle))]
+#[case::ellipse(Some(ShapeKind::Ellipse))]
+#[case::triangle(Some(ShapeKind::Triangle))]
+fn a_new_line_or_shape_is_selected_and_fits_the_label(#[case] kind: Option<ShapeKind>) {
+    let mut editor = editor();
+
+    match kind {
+        Some(kind) => editor.add_shape(kind),
+        None => editor.add_line(),
+    }
+
+    assert!(editor.selected().is_some());
+    assert_eq!(editor.document().expect("open").validate(None), []);
+}
+
+#[test]
+fn a_thicker_line_stays_on_its_axis() {
+    let mut editor = editor();
+    editor.add_line();
+    let axis = |frame: Rect| frame.y + frame.height.half();
+    let start = frame(&editor);
+
+    editor.set_stroke(StrokeField::Thickness(mm(2.0)));
+
+    assert_eq!(frame(&editor).height, mm(2.0));
+    assert_eq!(axis(frame(&editor)), axis(start));
+}
+
+#[test]
+fn a_shape_cannot_be_made_invisible() {
+    let mut editor = editor();
+    editor.add_shape(ShapeKind::Rectangle);
+    let shape = |editor: &Editor| match editor.selected().expect("selected").content {
+        Content::Shape(shape) => (shape.outline, shape.fill),
+        _ => unreachable!("a shape was added"),
+    };
+
+    editor.set_stroke(StrokeField::Thickness(Length::ZERO));
+    assert_eq!(shape(&editor), (mm(0.5), Fill::None));
+
+    editor.set_stroke(StrokeField::Fill(Fill::Black));
+    editor.set_stroke(StrokeField::Thickness(Length::ZERO));
+    assert_eq!(shape(&editor), (Length::ZERO, Fill::Black));
+
+    editor.set_stroke(StrokeField::Fill(Fill::None));
+    assert_eq!(shape(&editor), (mm(0.5), Fill::None));
+}
+
+#[test]
+fn shift_keeps_the_proportions_while_resizing() {
+    let mut editor = editor();
+    editor.add_shape(ShapeKind::Ellipse);
+    let start = frame(&editor);
+    let corner = view().to_screen(start.right(), start.bottom());
+
+    editor.press(view(), corner);
+    editor.drag(view(), 40.0, 0.0, true);
+    editor.release();
+
+    assert_eq!(frame(&editor).width, start.width + mm(4.0));
+    assert_eq!(frame(&editor).height, frame(&editor).width);
+}
+
+#[test]
+fn an_end_of_a_line_is_dragged_around_the_other() {
+    let mut editor = editor();
+    editor.add_line();
+    let start = frame(&editor);
+    let end = view().to_screen(start.right(), start.y + start.height.half());
+
+    editor.press(view(), end);
+    editor.drag(view(), -200.0, 100.0, false);
+    editor.release();
+
+    assert_eq!(
+        editor.selected().expect("selected").rotation,
+        Rotation::from(90)
+    );
+    assert_eq!(frame(&editor).width, mm(10.0));
+    editor.undo();
+    assert_eq!(frame(&editor), start);
+}
+
+#[test]
+fn the_height_of_a_line_is_not_changed_by_the_keyboard() {
+    let mut editor = editor();
+    editor.add_line();
+    let start = frame(&editor);
+
+    editor.grow(Length::ZERO, mm(1.0));
+
+    assert_eq!(frame(&editor), start);
+}
+
+#[test]
+fn the_pointer_tells_what_a_press_would_do() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+    let corner = view().to_screen(start.right(), start.bottom());
+    let inside = middle(&editor);
+    let outside = Point::default();
+
+    assert_eq!(editor.hover(view(), inside), Hover::Object);
+    assert_eq!(
+        editor.hover(view(), corner),
+        Hover::Side(Direction::Falling)
+    );
+    assert_eq!(editor.hover(view(), outside), Hover::Nothing);
+    // Handles only resize the selected object.
+    editor.select(None);
+    assert_eq!(editor.hover(view(), corner), Hover::Object);
+}
+
+#[test]
+fn the_ends_of_a_line_go_anywhere() {
+    let mut editor = editor();
+    editor.add_line();
+    let line = frame(&editor);
+    let end = view().to_screen(line.right(), line.y + line.height.half());
+
+    assert_eq!(editor.hover(view(), end), Hover::End);
 }

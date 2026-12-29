@@ -16,7 +16,7 @@ use super::inspector::Inspector;
 use super::printers::Controller;
 use super::store::Store;
 use super::{EDIT_SHORTCUTS, inspector, palette, print};
-use crate::document::{Content, Document, Length, Media, file_name, load_image};
+use crate::document::{Content, Document, Length, Media, ShapeKind, file_name, load_image};
 use crate::editor::Editor as Editing;
 use crate::printer::{Backend, Printers, Problem, State};
 
@@ -365,6 +365,33 @@ fn add_editor_actions(window: &adw::ApplicationWindow, editing: &Store<Editing>,
         }
     ));
     let mut actions = vec![add_text];
+    type Add = fn(&mut Editing);
+    let shapes: [(&str, Add); 4] = [
+        ("add-line", Editing::add_line),
+        ("add-rectangle", |editing| {
+            editing.add_shape(ShapeKind::Rectangle)
+        }),
+        ("add-ellipse", |editing| {
+            editing.add_shape(ShapeKind::Ellipse)
+        }),
+        ("add-triangle", |editing| {
+            editing.add_shape(ShapeKind::Triangle)
+        }),
+    ];
+    for (name, add) in shapes {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(glib::clone!(
+            #[strong]
+            editing,
+            #[weak]
+            canvas,
+            move |_, _| {
+                editing.update(add);
+                canvas.grab_focus();
+            }
+        ));
+        actions.push(action);
+    }
     for (name, steps) in [
         ("zoom-in", Some(1.0)),
         ("zoom-out", Some(-1.0)),
@@ -789,6 +816,7 @@ mod tests {
 
     use super::*;
     use crate::document::{Align, FontSize, Orientation, Rect, Text};
+    use crate::document::{Fill, Pattern};
     use crate::printer::{Abilities, Cut, Details, Problem, Support, Tape};
     use crate::ui::test_support::{FakePrinters, application, found, wait_until};
 
@@ -1238,7 +1266,17 @@ mod tests {
     #[gtk::test]
     fn commands_are_enabled_when_they_apply() {
         let open = Open::new();
-        let label = ["add-text", "add-image", "zoom-in", "zoom-out", "zoom-fit"];
+        let label = [
+            "add-text",
+            "add-image",
+            "add-line",
+            "add-rectangle",
+            "add-ellipse",
+            "add-triangle",
+            "zoom-in",
+            "zoom-out",
+            "zoom-fit",
+        ];
         let selection = [
             "delete",
             "duplicate",
@@ -1308,6 +1346,97 @@ mod tests {
         open.activate("add-text");
 
         assert_eq!(shown(), [false, true, false, true]);
+    }
+
+    fn content(open: &Open) -> Content {
+        let editing = open.0.editing.snapshot();
+        editing.selected().expect("a selection").content.clone()
+    }
+
+    #[rstest]
+    #[case::line("add-line", "Line")]
+    #[case::rectangle("add-rectangle", "Rectangle")]
+    #[case::ellipse("add-ellipse", "Ellipse")]
+    #[case::triangle("add-triangle", "Triangle")]
+    fn each_shape_can_be_added_from_its_command(
+        #[case] action: &'static str,
+        #[case] name: &'static str,
+    ) {
+        gtk::test_synced(move || {
+            adw::init().expect("GTK starts");
+            let open = Open::new();
+            open.activate("new");
+
+            open.activate(action);
+
+            let editing = open.0.editing.snapshot();
+            let added = editing.selected().expect("selected");
+            assert_eq!(crate::ui::canvas::kind(added), name);
+            assert!(open.enabled("duplicate") && !open.enabled("edit-text"));
+        });
+    }
+
+    #[gtk::test]
+    fn a_line_shows_its_length_and_thickness() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-line");
+        let inspector = &open.0.inspector;
+
+        assert!(inspector.stroke.group.is_visible() && !inspector.text.group.is_visible());
+        assert_eq!(inspector.stroke.group.title(), "Line");
+        assert!(!inspector.stroke.fill.is_visible());
+        assert_eq!(inspector.geometry.width.title(), "Length (mm)");
+        assert!(!inspector.geometry.height.is_visible());
+
+        inspector.stroke.thickness.set_value(2.0);
+        inspector.stroke.pattern.set_selected(1);
+
+        let height = open
+            .0
+            .editing
+            .snapshot()
+            .selected()
+            .expect("selected")
+            .frame
+            .height;
+        assert_eq!(height, Length::from_mm(2.0));
+        assert_eq!(
+            content(&open),
+            Content::Line(crate::document::Line {
+                pattern: Pattern::Dashed
+            })
+        );
+        // Zero would leave nothing to see: the line stays at its thinnest.
+        inspector.stroke.thickness.set_value(0.0);
+        assert!((inspector.stroke.thickness.value() - 0.1).abs() < 1e-9);
+    }
+
+    #[gtk::test]
+    fn the_shape_settings_change_the_shape() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-ellipse");
+        let fields = &open.0.inspector.stroke;
+        assert_eq!(fields.group.title(), "Shape");
+        assert!(fields.fill.is_visible());
+        assert!(open.0.inspector.geometry.height.is_visible());
+
+        // Refused without a fill, and shown as it stays.
+        fields.thickness.set_value(0.0);
+        assert!((fields.thickness.value() - 0.5).abs() < 1e-9);
+
+        fields.fill.set_selected(2);
+        fields.thickness.set_value(0.0);
+        fields.pattern.set_selected(2);
+
+        let Content::Shape(shape) = content(&open) else {
+            panic!("a shape");
+        };
+        assert_eq!(
+            (shape.fill, shape.outline, shape.pattern),
+            (Fill::White, Length::ZERO, Pattern::Dotted)
+        );
     }
 
     #[gtk::test]
