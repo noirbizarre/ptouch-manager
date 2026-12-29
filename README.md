@@ -20,7 +20,8 @@ using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
 It detects Brother P-touch printers on USB and shows their status and tape. A new
 label takes the width of the installed tape and is 50 mm long. You can add texts
 and images, select, move, resize, rotate, duplicate and delete them, and change
-the settings of the label. You cannot print or save a label yet.
+the settings of the label. You can preview a label and print it on a USB
+printer. You cannot save a label yet.
 
 ## Installation
 
@@ -44,6 +45,7 @@ ptouch-manager
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo or redo |
 | `Delete` | Delete the selected object |
 | `Ctrl+D` | Duplicate the selected object |
+| `Ctrl+P` | Preview and print the label |
 | `F5` | Refresh the printers |
 | `F9` | Show or hide the properties |
 | `Ctrl++`, `Ctrl+-` | Zoom in or out |
@@ -69,6 +71,20 @@ settings of the selected object, or those of the label when nothing is selected.
 | `Enter` | Edit the content of the selected text |
 | `Menu`, `Shift+F10` | Open the menu of the selected object |
 | `Escape` | Deselect |
+
+## Printing
+
+**Print** shows the dots that are sent to the printer, across the whole width of
+the tape, with the unprinted band along both edges in grey. A vertical label is
+shown turned, as it comes out of the printer. The tape in the printer must be as
+wide as the label.
+
+On the PT-E560BT, the printer adds 2 mm before and after the dots it receives.
+The blank ends of a label make up for them. A label with an object within 2 mm of
+an end comes out 2 mm longer for that end.
+
+Printing has not been tested on all models. The manual test for the PT-E560BT is
+in [docs/printing-test.md](docs/printing-test.md).
 
 ## USB access
 

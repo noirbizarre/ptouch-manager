@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use adw::{gio, glib};
 
-use crate::printer::{Backend, Details, Found, Link, PrinterId, Problem};
+use crate::printer::{Backend, Details, Found, Job, Link, PrinterId, Problem};
 
 /// A registered application, as windows require one that has started.
 pub(super) fn application() -> adw::Application {
@@ -44,7 +44,7 @@ pub(super) fn wait_until(what: &str, condition: impl Fn() -> bool) {
 
 /// Simulated printers: the tests never touch the USB bus.
 #[derive(Default)]
-pub(super) struct FakePrinters(Mutex<Fake>);
+pub(super) struct FakePrinters(Mutex<Fake>, Mutex<()>);
 
 #[derive(Default)]
 struct Fake {
@@ -52,6 +52,8 @@ struct Fake {
     reply: Option<Result<Details, Problem>>,
     changed: Option<Box<dyn Fn() + Send>>,
     connections: u8,
+    printed: Vec<Job>,
+    outcome: Option<Problem>,
 }
 
 impl FakePrinters {
@@ -81,6 +83,20 @@ impl FakePrinters {
     pub(super) fn reply(&self, reply: Result<Details, Problem>) {
         self.0.lock().unwrap().reply = Some(reply);
     }
+
+    /// Make every following job fail.
+    pub(super) fn fail_jobs(&self, problem: Problem) {
+        self.0.lock().unwrap().outcome = Some(problem);
+    }
+
+    /// Keep every job under way until the guard is dropped.
+    pub(super) fn hold_jobs(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.1.lock().unwrap()
+    }
+
+    pub(super) fn printed(&self) -> Vec<Job> {
+        self.0.lock().unwrap().printed.clone()
+    }
 }
 
 impl Fake {
@@ -99,6 +115,13 @@ impl Backend for FakePrinters {
     fn query(&self, _: &Link) -> Result<Details, Problem> {
         let fake = self.0.lock().unwrap();
         fake.reply.clone().unwrap_or_else(|| Ok(Details::default()))
+    }
+
+    fn print(&self, _: &Link, job: &Job) -> Result<(), Problem> {
+        drop(self.1.lock());
+        let mut fake = self.0.lock().unwrap();
+        fake.printed.push(job.clone());
+        fake.outcome.clone().map_or(Ok(()), Err)
     }
 
     fn watch(&self, changed: Box<dyn Fn() + Send>) {

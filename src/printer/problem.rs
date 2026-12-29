@@ -58,6 +58,35 @@ pub(crate) enum Problem {
     )]
     Disconnected,
 
+    #[error("No tape cassette is installed")]
+    #[diagnostic(
+        code(ptouch_manager::printer::no_tape),
+        help("Insert a tape cassette and close the cover.")
+    )]
+    NoTape,
+
+    #[error("The printer holds a {installed_mm} mm tape, and the label is for {label_mm} mm tape")]
+    #[diagnostic(
+        code(ptouch_manager::printer::wrong_tape),
+        help("Install the tape of the label, or change the tape width of the label.")
+    )]
+    WrongTape { installed_mm: u8, label_mm: u8 },
+
+    /// Sending had started: something may have come out.
+    #[error("Printing failed: {message}")]
+    #[diagnostic(
+        code(ptouch_manager::printer::interrupted),
+        help("Check what came out of the printer before printing again.")
+    )]
+    Interrupted { message: String },
+
+    #[error("The label was sent, but the printer did not confirm that it printed")]
+    #[diagnostic(
+        code(ptouch_manager::printer::unconfirmed),
+        help("Check the printer before printing again: the label may already be out.")
+    )]
+    Unconfirmed,
+
     #[error("USB communication failed: {message}")]
     #[diagnostic(
         code(ptouch_manager::printer::usb),
@@ -77,6 +106,10 @@ impl Problem {
             Self::NoReply => "No reply",
             Self::Reported { .. } => "Printer error",
             Self::Disconnected => "Disconnected",
+            Self::NoTape => "No tape",
+            Self::WrongTape { .. } => "Other tape",
+            Self::Interrupted { .. } => "Printing failed",
+            Self::Unconfirmed => "Unconfirmed",
             Self::Usb { .. } => "USB error",
         }
     }

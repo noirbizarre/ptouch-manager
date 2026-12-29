@@ -1,7 +1,9 @@
 //! The main window: header bar, empty state, editor areas and how they adapt
 //! to the window width.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use adw::prelude::*;
@@ -12,10 +14,10 @@ use super::canvas::Canvas;
 use super::inspector::Inspector;
 use super::printers::Controller;
 use super::store::Store;
-use super::{EDIT_SHORTCUTS, inspector, palette};
+use super::{EDIT_SHORTCUTS, inspector, palette, print};
 use crate::document::{Content, Document, Length, Media, load_image};
 use crate::editor::Editor as Editing;
-use crate::printer::{Backend, Printers, State};
+use crate::printer::{Backend, Printers, Problem, State};
 
 const APP_NAME: &str = "P-Touch Manager";
 
@@ -41,6 +43,8 @@ pub(super) struct Editor {
     canvas: Canvas,
     inspector: Inspector,
     toasts: adw::ToastOverlay,
+    preview: Rc<print::Preview>,
+    printing: gtk::Spinner,
 }
 
 pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor {
@@ -53,7 +57,9 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         .visible(false)
         .build();
     inspector_button.update_property(&[gtk::accessible::Property::Label("Properties")]);
-    let header = header(&title, &inspector_button);
+    let printing = gtk::Spinner::builder().visible(false).build();
+    printing.update_property(&[gtk::accessible::Property::Label("Printing")]);
+    let header = header(&title, &inspector_button, &printing);
 
     let palette = palette::build();
     let areas = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -130,6 +136,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     add_edit_shortcuts(&window);
     add_printer_actions(&window, &printers);
     show_printer(&printers, &title, &banner);
+    let preview = add_print_action(&window, &printers, &editing, &toasts, &printing);
     Editor {
         window,
         pages,
@@ -144,15 +151,137 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         canvas,
         inspector,
         toasts,
+        preview,
+        printing,
     }
+}
+
+/// Printing: the preview, the job and its result. One job at a time.
+fn add_print_action(
+    window: &adw::ApplicationWindow,
+    printers: &Controller,
+    editing: &Store<Editing>,
+    toasts: &adw::ToastOverlay,
+    spinner: &gtk::Spinner,
+) -> Rc<print::Preview> {
+    let action = gio::SimpleAction::new("print", None);
+    let printing = Rc::new(Cell::new(false));
+    let close_after = Rc::new(Cell::new(false));
+
+    let preview = print::build(
+        printers,
+        glib::clone!(
+            #[strong]
+            printers,
+            #[strong]
+            printing,
+            #[strong]
+            close_after,
+            #[strong]
+            action,
+            #[weak]
+            window,
+            #[weak]
+            toasts,
+            #[weak]
+            spinner,
+            move |job| {
+                let done = glib::clone!(
+                    #[strong]
+                    printing,
+                    #[strong]
+                    close_after,
+                    #[strong]
+                    action,
+                    #[weak]
+                    window,
+                    #[weak]
+                    toasts,
+                    #[weak]
+                    spinner,
+                    move |result: Result<(), Problem>| {
+                        printing.set(false);
+                        action.set_enabled(true);
+                        spinner.set_spinning(false);
+                        spinner.set_visible(false);
+                        match result {
+                            Ok(()) if close_after.get() => window.close(),
+                            Ok(()) => toasts.add_toast(adw::Toast::new("Label printed")),
+                            Err(problem) => {
+                                // The failure is read before the window closes.
+                                close_after.set(false);
+                                report(&window, &problem);
+                            }
+                        }
+                    }
+                );
+                if printers.print(job, done) {
+                    printing.set(true);
+                    action.set_enabled(false);
+                    spinner.set_visible(true);
+                    spinner.set_spinning(true);
+                }
+            }
+        ),
+    );
+
+    // A window closed during a job would end the process in the middle of it.
+    window.connect_close_request(glib::clone!(
+        #[strong]
+        printing,
+        #[weak]
+        toasts,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |_| {
+            if !printing.get() {
+                return glib::Propagation::Proceed;
+            }
+            close_after.set(true);
+            toasts.add_toast(adw::Toast::new(
+                "The window closes when the label is printed",
+            ));
+            glib::Propagation::Stop
+        }
+    ));
+
+    action.connect_activate(glib::clone!(
+        #[strong]
+        editing,
+        #[strong]
+        preview,
+        #[weak]
+        window,
+        move |_, _| {
+            if let Some(document) = editing.snapshot().document() {
+                preview.open(document.clone(), &window);
+            }
+        }
+    ));
+    window.add_action(&action);
+    editing.subscribe(move |editing| {
+        action.set_enabled(editing.document().is_some() && !printing.get());
+    });
+    preview
+}
+
+/// A failure stays on screen until it is read.
+fn report(window: &adw::ApplicationWindow, problem: &Problem) {
+    let heading = match problem {
+        Problem::Unconfirmed => "Check the Printer",
+        _ => "Printing Failed",
+    };
+    let dialog = adw::AlertDialog::new(Some(heading), Some(&problem.advice()));
+    dialog.add_response("close", "_Close");
+    dialog.present(Some(window));
 }
 
 /// A new label takes the width of the tape in the selected printer.
 fn new_label(printers: &Printers) -> Document {
-    let installed = match printers.selected().map(|printer| &printer.state) {
-        Some(State::Ready(details)) => details.tape.as_ref(),
-        _ => None,
-    };
+    let installed = printers
+        .selected()
+        .and_then(|printer| printer.state.details())
+        .and_then(|details| details.tape.as_ref());
     let media = installed
         .and_then(|tape| Media::tze(tape.width_mm))
         .or_else(|| Media::tze(DEFAULT_TAPE_MM));
@@ -487,7 +616,11 @@ fn breakpoint(max_width: f64) -> adw::Breakpoint {
     ))
 }
 
-fn header(title: &adw::WindowTitle, inspector_button: &gtk::ToggleButton) -> adw::HeaderBar {
+fn header(
+    title: &adw::WindowTitle,
+    inspector_button: &gtk::ToggleButton,
+    printing: &gtk::Spinner,
+) -> adw::HeaderBar {
     let new = gtk::Button::builder()
         .icon_name("document-new-symbolic")
         .tooltip_text("New Label (Ctrl+N)")
@@ -526,6 +659,7 @@ fn header(title: &adw::WindowTitle, inspector_button: &gtk::ToggleButton) -> adw
     header.pack_end(&menu_button);
     header.pack_end(inspector_button);
     header.pack_end(&print);
+    header.pack_end(printing);
     header
 }
 
@@ -598,12 +732,6 @@ fn add_actions(
         }
     ));
     window.add_action(&about);
-
-    // Declared now so that its button and shortcut exist; it stays disabled
-    // until printing is implemented.
-    let print = gio::SimpleAction::new("print", None);
-    print.set_enabled(false);
-    window.add_action(&print);
 }
 
 #[cfg(test)]
@@ -710,6 +838,8 @@ mod tests {
             tape: tape.map(|width_mm| Tape {
                 width_mm,
                 kind: "Laminated".into(),
+                printable_dots: 76,
+                dpi: 180,
             }),
         }));
         let open = Open::with(1000, 640, printers);
@@ -730,12 +860,167 @@ mod tests {
         assert_eq!(size_of(&open), "12 mm × 50 mm");
     }
 
+    /// A ready printer holding tape of this width, and a label with a text.
+    fn printable(tape_mm: u8) -> (Arc<FakePrinters>, Open) {
+        let printers = FakePrinters::default();
+        printers.connect(found("A"));
+        printers.reply(Ok(Details {
+            tape: Some(Tape {
+                width_mm: tape_mm,
+                kind: "Laminated".into(),
+                printable_dots: Media::tze(tape_mm).expect("a tape").printable_dots,
+                dpi: 180,
+            }),
+        }));
+        let open = Open::with(1000, 640, printers.clone());
+        open.shows("PT-E560BT · Ready");
+        open.activate("new");
+        open.activate("add-text");
+        (printers, open)
+    }
+
+    fn can_print(open: &Open) -> bool {
+        open.0.preview.print.is_sensitive()
+    }
+
     #[gtk::test]
-    fn printing_cannot_be_used_yet() {
+    fn printing_needs_a_label() {
+        let open = Open::new();
+        assert!(!open.enabled("print"));
+
+        open.activate("new");
+
+        assert!(open.enabled("print"));
+    }
+
+    #[gtk::test]
+    fn the_dots_of_the_preview_are_printed() {
+        let (printers, open) = printable(12);
+        open.activate("print");
+        wait_until("the label is drawn", || can_print(&open));
+        assert!(open.0.preview.picture.paintable().is_some());
+        assert!(!open.0.preview.obstacle.is_visible());
+
+        open.0.preview.print.emit_clicked();
+
+        wait_until("the job is done", || printers.printed().len() == 1);
+        wait_until("the printer is ready again", || open.enabled("print"));
+        let editing = open.0.editing.snapshot();
+        let media = Media::tze(12).expect("a tape");
+        let expected = editing
+            .document()
+            .expect("open")
+            .render(&media, &mut Default::default())
+            .expect("renders");
+        let job = &printers.printed()[0];
+        assert_eq!((job.tape_mm, &job.label), (12, &expected));
+    }
+
+    #[gtk::test]
+    fn without_a_printer_the_preview_says_why_it_cannot_print() {
         let open = Open::new();
         open.activate("new");
 
+        open.activate("print");
+
+        wait_until("the label is drawn", || {
+            open.0.preview.picture.paintable().is_some()
+        });
+        assert!(!can_print(&open));
+        assert!(open.0.preview.obstacle.label().starts_with("No printer"));
+    }
+
+    #[gtk::test]
+    fn the_keyboard_is_in_the_preview_while_it_is_open() {
+        let open = Open::new();
+        open.0.window.set_resizable(true);
+        open.activate("new");
+        open.activate("add-text");
+
+        open.activate("print");
+
+        wait_until("the preview has the focus", || {
+            gtk::prelude::GtkWindowExt::focus(&open.0.window)
+                .is_some_and(|focus| focus.is_ancestor(&open.0.preview.dialog))
+        });
+    }
+
+    #[gtk::test]
+    fn another_tape_than_the_label_cannot_be_printed_on() {
+        let (printers, open) = printable(24);
+        open.0.editing.update(|editing| {
+            editing.set_tape(Media::tze(12).expect("a tape"));
+        });
+
+        open.activate("print");
+
+        wait_until("the reason is shown", || {
+            open.0.preview.obstacle.label().contains("24 mm")
+        });
+        assert!(!can_print(&open));
+        assert!(printers.printed().is_empty());
+    }
+
+    #[gtk::test]
+    fn an_object_outside_the_label_is_announced_and_can_be_printed() {
+        let (_printers, open) = printable(12);
+        open.0.inspector.geometry.x.set_value(45.0);
+
+        open.activate("print");
+
+        wait_until("the label is drawn", || can_print(&open));
+        assert!(
+            open.0
+                .preview
+                .warnings
+                .label()
+                .contains("outside the label")
+        );
+    }
+
+    #[gtk::test]
+    fn a_window_closed_while_printing_waits_for_the_job() {
+        let (printers, open) = printable(12);
+        open.activate("print");
+        wait_until("the label is drawn", || can_print(&open));
+        let gate = printers.hold_jobs();
+        open.0.preview.print.emit_clicked();
+        open.shows("PT-E560BT · Printing…");
         assert!(!open.enabled("print"));
+        assert!(open.0.printing.is_visible());
+
+        open.0.window.close();
+        assert!(open.0.window.is_visible());
+
+        drop(gate);
+        wait_until("the window closes", || !open.0.window.is_visible());
+        assert_eq!(printers.printed().len(), 1);
+    }
+
+    #[gtk::test]
+    fn a_failed_job_is_reported_with_what_to_do() {
+        let (printers, open) = printable(12);
+        printers.fail_jobs(Problem::Unconfirmed);
+        // In a window that cannot be resized, as the tests make it, libadwaita
+        // opens dialogs apart, where they cannot be looked up.
+        open.0.window.set_resizable(true);
+        open.activate("print");
+        wait_until("the label is drawn", || can_print(&open));
+
+        open.0.preview.print.emit_clicked();
+
+        let alert = || {
+            open.0
+                .window
+                .visible_dialog()
+                .and_downcast::<adw::AlertDialog>()
+        };
+        wait_until("the failure is reported", || alert().is_some());
+        let alert = alert().expect("an alert");
+        assert_eq!(alert.heading().as_deref(), Some("Check the Printer"));
+        assert!(alert.body().contains("may already be out"));
+        open.shows("PT-E560BT · Unconfirmed");
+        assert!(open.enabled("print"));
     }
 
     #[gtk::test]
@@ -1096,6 +1381,8 @@ mod tests {
             tape: Some(Tape {
                 width_mm: 12,
                 kind: "Laminated".into(),
+                printable_dots: 76,
+                dpi: 180,
             }),
         }));
 

@@ -31,28 +31,32 @@ src/
 │   ├── mod.rs        the label and the order of its objects
 │   ├── units.rs      physical lengths and rotations
 │   ├── object.rs     texts, images and their geometry
+│   ├── load.rs       reading an image file
 │   ├── media.rs      the tape and its print area
 │   ├── validate.rs   what is wrong with a label and what to do
 │   ├── format.rs     the serialized form and its version
 │   └── render.rs     translation to `ptouch-render`
 ├── editor/     the state of the editor, without GTK
-│   ├── mod.rs        selection and the commands on objects
+│   ├── mod.rs        selection, pointer and history
+│   ├── commands.rs   the commands on objects
+│   ├── label.rs      the settings of the label
 │   ├── view.rs       zoom and screen-to-label conversion
 │   └── drag.rs       what is under the pointer, moving and resizing
 ├── printer/    printers, without GTK
 │   ├── mod.rs        the types and the `Backend` trait
 │   ├── state.rs      which printer is selected and what each one is doing
 │   ├── problem.rs    what can go wrong and what the user can do
-│   └── usb.rs        USB enumeration, hotplug and status through `ptouch-core`
+│   └── usb.rs        USB enumeration, hotplug, status and printing through `ptouch-core`
 ├── ui/         the GTK4 and libadwaita interface
 │   ├── mod.rs        application activation and keyboard shortcuts
 │   ├── test_support.rs   what the widget tests share
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
 │   ├── canvas.rs     draws the label, takes the pointer and the keyboard
+│   ├── print.rs      the preview shown before printing
 │   ├── printers.rs   runs the blocking printer calls off the main loop
 │   ├── store.rs      holds a piece of state and notifies the views
-│   └── inspector.rs  label properties and the selected printer
+│   └── inspector/    one file per group of settings
 └── error.rs    the binary's error type
 tests/
 └── architecture.rs   the module boundaries

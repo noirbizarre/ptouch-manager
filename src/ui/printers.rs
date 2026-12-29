@@ -5,7 +5,7 @@ use std::sync::Arc;
 use adw::{gio, glib};
 
 use super::store::Store;
-use crate::printer::{Backend, PrinterId, Printers, Problem, Query};
+use crate::printer::{Backend, Job, PrinterId, Printers, Problem, Query};
 
 /// What calls for a new scan.
 enum Scan {
@@ -57,6 +57,31 @@ impl Controller {
     pub(super) fn select(&self, id: &PrinterId) {
         let query = self.store.update(|printers| printers.select(id));
         self.run(query);
+    }
+
+    /// Print on the selected printer, then give the result to `done`. `false`
+    /// when that printer is not ready: nothing is sent and `done` not called.
+    pub(super) fn print(&self, job: Job, done: impl FnOnce(Result<(), Problem>) + 'static) -> bool {
+        let Some(query) = self.store.update(Printers::print) else {
+            return false;
+        };
+        let backend = Arc::clone(&self.backend);
+        let controller = self.clone();
+        glib::spawn_future_local(async move {
+            let link = query.link.clone();
+            let result = gio::spawn_blocking(move || backend.print(&link, &job))
+                .await
+                .unwrap_or_else(|_| Err(crashed()));
+            controller
+                .store
+                .update(|printers| printers.printed(&query, &result));
+            // A refused tape is read again.
+            if matches!(result, Err(Problem::NoTape | Problem::WrongTape { .. })) {
+                controller.refresh();
+            }
+            done(result);
+        });
+        true
     }
 
     async fn scan(&self, request: Scan) {

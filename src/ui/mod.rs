@@ -7,6 +7,7 @@
 mod canvas;
 mod inspector;
 mod palette;
+mod print;
 mod printers;
 mod store;
 #[cfg(test)]
@@ -74,7 +75,8 @@ fn activate_with(app: &adw::Application, backend: Arc<dyn Backend>) {
     quit.connect_activate(glib::clone!(
         #[weak]
         app,
-        move |_, _| app.quit()
+        // Closing each window, unlike quitting, lets a job under way finish.
+        move |_, _| app.windows().iter().for_each(|window| window.close())
     ));
     app.add_action(&quit);
     for (action, accelerators) in ACCELERATORS {
