@@ -13,6 +13,7 @@ pub(crate) use commands::{StrokeField, TextField};
 pub(crate) use label::Side;
 
 use drag::Handle;
+pub(crate) use drag::{Direction, Hover};
 use view::{Point, View, Zoom};
 
 use crate::document::{Content, Document, Length, Object, ObjectId, Rect, Rotation};
@@ -188,6 +189,35 @@ impl Editor {
         self.selected.is_some()
     }
 
+    /// What a press at `point` would take: a handle of the selected object,
+    /// else an object.
+    fn target(&self, view: View, point: Point) -> Option<(ObjectId, Option<Handle>)> {
+        let document = self.document.as_ref()?;
+        let handle = self
+            .selected()
+            .and_then(|object| Some((object.id(), drag::handle_at(view, object, point)?)));
+        match handle {
+            Some((id, handle)) => Some((id, Some(handle))),
+            None => drag::object_at(view, document.objects(), point).map(|id| (id, None)),
+        }
+    }
+
+    /// What the pointer is over, for its shape to tell what a press would do.
+    pub(crate) fn hover(&self, view: View, point: Point) -> Hover {
+        let Some((id, handle)) = self.target(view, point) else {
+            return Hover::Nothing;
+        };
+        let object = self
+            .document
+            .as_ref()
+            .and_then(|document| document.object(id));
+        match (object, handle) {
+            (Some(object), Some(_)) if matches!(object.content, Content::Line(_)) => Hover::End,
+            (Some(object), Some(handle)) => Hover::Side(handle.direction(object.rotation)),
+            _ => Hover::Object,
+        }
+    }
+
     /// Take what is under the pointer: a handle of the selected object, else an
     /// object, else nothing.
     pub(crate) fn press(&mut self, view: View, point: Point) {
@@ -195,13 +225,7 @@ impl Editor {
         let Some(document) = &self.document else {
             return;
         };
-        let handle = self
-            .selected()
-            .and_then(|object| Some((object.id(), drag::handle_at(view, object, point)?)));
-        let target = match handle {
-            Some((id, handle)) => Some((id, Some(handle))),
-            None => drag::object_at(view, document.objects(), point).map(|id| (id, None)),
-        };
+        let target = self.target(view, point);
         let drag = target.and_then(|(object, handle)| {
             Some(Drag {
                 object,

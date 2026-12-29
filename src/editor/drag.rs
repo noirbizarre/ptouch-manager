@@ -37,6 +37,43 @@ impl Handle {
     const ENDS: [Self; 2] = [Self { x: -1, y: 0 }, Self { x: 1, y: 0 }];
 }
 
+/// Which way a handle pulls, on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Horizontal,
+    Vertical,
+    /// From the top left to the bottom right.
+    Falling,
+    /// From the bottom left to the top right.
+    Rising,
+}
+
+/// What is under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hover {
+    Nothing,
+    Object,
+    /// A handle that resizes.
+    Side(Direction),
+    /// An end of a line, which goes anywhere.
+    End,
+}
+
+impl Handle {
+    /// The nearest of the four directions, once turned with its object.
+    pub(crate) fn direction(self, rotation: Rotation) -> Direction {
+        let angle =
+            f64::from(self.y).atan2(f64::from(self.x)).to_degrees() + f64::from(rotation.degrees());
+        // Screen angles go clockwise, and a direction is its own opposite.
+        match ((angle.rem_euclid(180.0) / 45.0).round() as u8) % 4 {
+            0 => Direction::Horizontal,
+            1 => Direction::Falling,
+            2 => Direction::Vertical,
+            _ => Direction::Rising,
+        }
+    }
+}
+
 /// The handles an object is resized with.
 pub(crate) fn handles(object: &Object) -> &'static [Handle] {
     match object.content {
@@ -414,6 +451,23 @@ mod tests {
         let document = shape(ShapeKind::Rectangle, Fill::White);
 
         assert!(object_at(view(), document.objects(), at(100.0, 50.0)).is_some());
+    }
+
+    #[rstest]
+    #[case::the_right_side(1, 0, 0, Direction::Horizontal)]
+    #[case::the_bottom(0, 1, 0, Direction::Vertical)]
+    #[case::the_top_left_corner(-1, -1, 0, Direction::Falling)]
+    #[case::the_top_right_corner(1, -1, 0, Direction::Rising)]
+    #[case::a_side_turned_a_quarter(1, 0, 90, Direction::Vertical)]
+    #[case::a_corner_turned_a_quarter(1, 1, 90, Direction::Rising)]
+    #[case::a_side_turned_half_way_to_it(1, 0, 45, Direction::Falling)]
+    fn a_handle_pulls_the_way_its_object_is_turned(
+        #[case] x: i8,
+        #[case] y: i8,
+        #[case] degrees: i32,
+        #[case] expected: Direction,
+    ) {
+        assert_eq!(Handle { x, y }.direction(Rotation::from(degrees)), expected);
     }
 
     #[test]

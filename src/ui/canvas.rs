@@ -15,9 +15,9 @@ use super::store::Store;
 use crate::document::{
     Color, Content, Document, Fill, Length, Media, Object, ObjectId, Orientation, Shape, ShapeKind,
 };
-use crate::editor::Editor;
 use crate::editor::drag::{self, Handle};
 use crate::editor::view::{PADDING, Point, View, Zoom};
+use crate::editor::{Direction, Editor, Hover};
 
 /// The resolution objects are drawn at: twice the print head, so that they stay
 /// sharp when zoomed.
@@ -180,6 +180,14 @@ impl Canvas {
         self.editor().update(Editor::release);
     }
 
+    /// Shape the pointer after what a press at `point` would do.
+    pub(super) fn show_cursor(&self, point: Point) {
+        let hover = self.view().map_or(Hover::Nothing, |view| {
+            self.editor().snapshot().hover(view, point)
+        });
+        self.set_cursor_from_name(cursor_name(hover));
+    }
+
     /// Zoom by steps, keeping the label point under `anchor` where it is.
     /// Without one, from the keyboard or a button, the middle of what is shown
     /// stays in place and the selection stays visible.
@@ -287,7 +295,16 @@ impl Canvas {
         drag.connect_drag_end(glib::clone!(
             #[weak(rename_to = canvas)]
             self,
-            move |_, _, _| canvas.release()
+            move |gesture, dx, dy| {
+                canvas.release();
+                // The object may have left the pointer, or come under it.
+                if let Some((x, y)) = gesture.start_point() {
+                    canvas.show_cursor(Point {
+                        x: x + dx,
+                        y: y + dy,
+                    });
+                }
+            }
         ));
         // A second press of a double click edits the text under it.
         let click = gtk::GestureClick::new();
@@ -317,9 +334,21 @@ impl Canvas {
         let pointer = std::rc::Rc::new(std::cell::Cell::new(Point::default()));
         let motion = gtk::EventControllerMotion::new();
         motion.connect_motion(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
             #[strong]
             pointer,
-            move |_, x, y| pointer.set(Point { x, y })
+            move |motion, x, y| {
+                pointer.set(Point { x, y });
+                // What was grabbed keeps its cursor until it is released,
+                // even when the pointer outruns it.
+                if !motion
+                    .current_event_state()
+                    .contains(gdk::ModifierType::BUTTON1_MASK)
+                {
+                    canvas.show_cursor(Point { x, y });
+                }
+            }
         ));
         self.add_controller(motion);
 
@@ -618,6 +647,19 @@ impl Canvas {
     }
 }
 
+/// The CSS name of the cursor, `None` being the usual arrow.
+fn cursor_name(hover: Hover) -> Option<&'static str> {
+    match hover {
+        Hover::Nothing => None,
+        Hover::Object => Some("move"),
+        Hover::Side(Direction::Horizontal) => Some("ew-resize"),
+        Hover::Side(Direction::Vertical) => Some("ns-resize"),
+        Hover::Side(Direction::Falling) => Some("nwse-resize"),
+        Hover::Side(Direction::Rising) => Some("nesw-resize"),
+        Hover::End => Some("crosshair"),
+    }
+}
+
 /// Show the range from `from` to `to`. One larger than the view is left where
 /// it is as long as part of it shows: moving to its edge would lose its middle.
 fn scroll_to(adjustment: &gtk::Adjustment, from: f64, to: f64) {
@@ -838,6 +880,24 @@ mod tests {
         let snapshot = gtk::Snapshot::new();
         canvas.draw(&snapshot);
         snapshot.to_node().is_some()
+    }
+
+    #[gtk::test]
+    fn the_cursor_changes_over_an_object_and_its_handles() {
+        let (canvas, editor) = canvas(Vec::new());
+        editor.update(Editor::add_text);
+        let view = canvas.view().expect("a label");
+        let frame = editor.snapshot().selected().expect("added").frame;
+        let cursor = |point| {
+            canvas.show_cursor(point);
+            canvas.cursor().and_then(|cursor| cursor.name())
+        };
+
+        let middle = view.to_screen(frame.x + frame.width.half(), frame.y + frame.height.half());
+        assert_eq!(cursor(middle).as_deref(), Some("move"));
+        let corner = view.to_screen(frame.right(), frame.bottom());
+        assert_eq!(cursor(corner).as_deref(), Some("nwse-resize"));
+        assert_eq!(cursor(Point::default()), None);
     }
 
     #[rstest::rstest]

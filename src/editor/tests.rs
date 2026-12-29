@@ -636,3 +636,33 @@ fn the_height_of_a_line_is_not_changed_by_the_keyboard() {
 
     assert_eq!(frame(&editor), start);
 }
+
+#[test]
+fn the_pointer_tells_what_a_press_would_do() {
+    let mut editor = editor();
+    editor.add_text();
+    let start = frame(&editor);
+    let corner = view().to_screen(start.right(), start.bottom());
+    let inside = middle(&editor);
+    let outside = Point::default();
+
+    assert_eq!(editor.hover(view(), inside), Hover::Object);
+    assert_eq!(
+        editor.hover(view(), corner),
+        Hover::Side(Direction::Falling)
+    );
+    assert_eq!(editor.hover(view(), outside), Hover::Nothing);
+    // Handles only resize the selected object.
+    editor.select(None);
+    assert_eq!(editor.hover(view(), corner), Hover::Object);
+}
+
+#[test]
+fn the_ends_of_a_line_go_anywhere() {
+    let mut editor = editor();
+    editor.add_line();
+    let line = frame(&editor);
+    let end = view().to_screen(line.right(), line.y + line.height.half());
+
+    assert_eq!(editor.hover(view(), end), Hover::End);
+}
