@@ -1,7 +1,7 @@
 //! What is under the pointer, and how dragging it changes an object.
 
 use super::view::{Point, View};
-use crate::document::{Length, Object, ObjectId, Rect, Rotation};
+use crate::document::{Content, Fill, Length, Object, ObjectId, Rect, Rotation, ShapeKind};
 
 /// How far from the centre of a handle the pointer still takes it, in pixels.
 const HANDLE_REACH: f64 = 8.0;
@@ -33,6 +33,16 @@ impl Handle {
         Self { x: 0, y: 1 },
         Self { x: 1, y: 1 },
     ];
+    /// The two ends of a line: the other handles would overlap them.
+    const ENDS: [Self; 2] = [Self { x: -1, y: 0 }, Self { x: 1, y: 0 }];
+}
+
+/// The handles an object is resized with.
+pub(crate) fn handles(object: &Object) -> &'static [Handle] {
+    match object.content {
+        Content::Line(_) => &Handle::ENDS,
+        _ => &Handle::ALL,
+    }
 }
 
 /// The unit vectors along the width and the height of a turned object.
@@ -63,8 +73,9 @@ pub(crate) fn handle_at(view: View, object: &Object, point: Point) -> Option<Han
         (at.x - point.x).hypot(at.y - point.y)
     };
     // The nearest, because the handles of a small object overlap.
-    Handle::ALL
-        .into_iter()
+    handles(object)
+        .iter()
+        .copied()
         .filter(|handle| distance(handle) <= HANDLE_REACH)
         .min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
@@ -81,10 +92,53 @@ pub(crate) fn object_at(view: View, objects: &[Object], point: Point) -> Option<
             // The pointer, seen from the upright object.
             let across = dx * u.0 + dy * u.1;
             let down = dx * v.0 + dy * v.1;
-            across.abs() <= view.pixels(object.frame.width) / 2.0 + OBJECT_REACH
-                && down.abs() <= view.pixels(object.frame.height) / 2.0 + OBJECT_REACH
+            let half = (
+                view.pixels(object.frame.width) / 2.0,
+                view.pixels(object.frame.height) / 2.0,
+            );
+            let inside =
+                across.abs() <= half.0 + OBJECT_REACH && down.abs() <= half.1 + OBJECT_REACH;
+            inside
+                && match object.content {
+                    // An empty shape around a text must not take its clicks.
+                    Content::Shape(shape) if shape.fill == Fill::None => {
+                        let band = view.pixels(shape.outline) + OBJECT_REACH;
+                        on_outline(shape.kind, half, band, (across, down))
+                    }
+                    _ => true,
+                }
         })
         .map(Object::id)
+}
+
+/// Whether a point, from the centre of an upright shape of half sides `half`,
+/// is at most `band` inward from its edge or `OBJECT_REACH` outward.
+fn on_outline(kind: ShapeKind, half: (f64, f64), band: f64, (x, y): (f64, f64)) -> bool {
+    let inner = (half.0 - band, half.1 - band);
+    // Too small to have a middle.
+    if inner.0 <= 0.0 || inner.1 <= 0.0 {
+        return true;
+    }
+    match kind {
+        ShapeKind::Rectangle => x.abs() >= inner.0 || y.abs() >= inner.1,
+        ShapeKind::Ellipse => {
+            let outer = (half.0 + OBJECT_REACH, half.1 + OBJECT_REACH);
+            (x / outer.0).hypot(y / outer.1) <= 1.0 && (x / inner.0).hypot(y / inner.1) >= 1.0
+        }
+        ShapeKind::Triangle => {
+            let apex = (0.0, -half.1);
+            let corners = [apex, (half.0, half.1), (-half.0, half.1)];
+            // The distance to each side, positive toward the middle.
+            let nearest = (0..3)
+                .map(|index| {
+                    let (from, to) = (corners[index], corners[(index + 1) % 3]);
+                    let side = (to.0 - from.0, to.1 - from.1);
+                    (side.0 * (y - from.1) - side.1 * (x - from.0)) / side.0.hypot(side.1)
+                })
+                .fold(f64::INFINITY, f64::min);
+            (-OBJECT_REACH..=band).contains(&nearest)
+        }
+    }
 }
 
 fn snap(length: Length) -> Length {
@@ -136,6 +190,44 @@ pub(crate) fn resized(
         (width, height) = scaled(start, factor);
     }
     anchored(start, rotation, (handle.x, handle.y), width, height)
+}
+
+/// A line of which one end, the `side` of its width, is dragged by a distance:
+/// the other end stays, and the line turns by whole degrees.
+pub(crate) fn line_end(
+    start: Rect,
+    rotation: Rotation,
+    side: i8,
+    dx: Length,
+    dy: Length,
+) -> (Rect, Rotation) {
+    let (u, _) = axes(rotation);
+    let side = f64::from(side);
+    let half = start.width.um() as f64 / 2.0;
+    let center = (
+        start.x.um() as f64 + half,
+        start.y.um() as f64 + start.height.um() as f64 / 2.0,
+    );
+    let fixed = (center.0 - u.0 * half * side, center.1 - u.1 * half * side);
+    let reach = (
+        center.0 + u.0 * half * side + dx.um() as f64 - fixed.0,
+        center.1 + u.1 * half * side + dy.um() as f64 - fixed.1,
+    );
+    let width =
+        snap(Length::from_um(reach.0.hypot(reach.1).round() as i64)).max(MIN_SIZE.min(start.width));
+    // The angle from the left end to the right one.
+    let degrees = (reach.1 * side).atan2(reach.0 * side).to_degrees().round() as i32;
+    let turned = Rotation::from(degrees);
+    let (u, _) = axes(turned);
+    let half = width.um() as f64 / 2.0;
+    let center = (fixed.0 + u.0 * half * side, fixed.1 + u.1 * half * side);
+    let frame = Rect {
+        x: Length::from_um((center.0 - half).round() as i64),
+        y: Length::from_um((center.1 - start.height.um() as f64 / 2.0).round() as i64),
+        width,
+        ..start
+    };
+    (frame, turned)
 }
 
 /// The size of `start` times `factor`, neither side below the minimum.
@@ -200,7 +292,7 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::document::{Content, Document, Text};
+    use crate::document::{Document, Line, Pattern, Shape, Text};
 
     fn mm(value: f64) -> Length {
         Length::from_mm(value)
@@ -280,6 +372,75 @@ mod tests {
             handle_at(view(), &document.objects()[0], at(100.0, 60.0)),
             None
         );
+    }
+
+    fn shape(kind: ShapeKind, fill: Fill) -> Document {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(
+            rect(0.0, 0.0, 20.0, 10.0),
+            Content::Shape(Shape {
+                kind,
+                outline: mm(0.5),
+                pattern: Pattern::Solid,
+                fill,
+            }),
+        );
+        document
+    }
+
+    #[rstest]
+    #[case::the_side_of_a_rectangle(ShapeKind::Rectangle, at(2.0, 50.0), true)]
+    #[case::the_middle_of_a_rectangle(ShapeKind::Rectangle, at(100.0, 50.0), false)]
+    #[case::the_top_of_an_ellipse(ShapeKind::Ellipse, at(100.0, 2.0), true)]
+    #[case::the_corner_of_an_ellipse(ShapeKind::Ellipse, at(3.0, 3.0), false)]
+    #[case::the_middle_of_an_ellipse(ShapeKind::Ellipse, at(100.0, 50.0), false)]
+    #[case::the_base_of_a_triangle(ShapeKind::Triangle, at(100.0, 98.0), true)]
+    #[case::the_corner_beside_a_triangle(ShapeKind::Triangle, at(20.0, 20.0), false)]
+    #[case::the_middle_of_a_triangle(ShapeKind::Triangle, at(100.0, 60.0), false)]
+    fn an_empty_shape_is_taken_by_its_outline(
+        #[case] kind: ShapeKind,
+        #[case] point: Point,
+        #[case] taken: bool,
+    ) {
+        let document = shape(kind, Fill::None);
+
+        let found = object_at(view(), document.objects(), point);
+
+        assert_eq!(found.is_some(), taken);
+    }
+
+    #[test]
+    fn a_filled_shape_is_taken_in_its_middle() {
+        let document = shape(ShapeKind::Rectangle, Fill::White);
+
+        assert!(object_at(view(), document.objects(), at(100.0, 50.0)).is_some());
+    }
+
+    #[test]
+    fn a_line_has_a_handle_at_each_end() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(rect(5.0, 5.0, 10.0, 0.5), Content::Line(Line::default()));
+
+        assert_eq!(handles(&document.objects()[0]).len(), 2);
+    }
+
+    #[rstest]
+    #[case::the_right_end_pulled_down(1, -10.0, 10.0, rect(5.0, 10.0, 10.0, 1.0), 90)]
+    #[case::the_left_end_pulled_up(-1, 10.0, -10.0, rect(15.0, 0.0, 10.0, 1.0), 90)]
+    #[case::the_right_end_pulled_along(1, 5.0, 0.0, rect(10.0, 5.0, 15.0, 1.0), 0)]
+    fn dragging_an_end_of_a_line_leaves_the_other(
+        #[case] side: i8,
+        #[case] dx: f64,
+        #[case] dy: f64,
+        #[case] expected: Rect,
+        #[case] degrees: i32,
+    ) {
+        // From (10, 5.5) to (20, 5.5).
+        let start = rect(10.0, 5.0, 10.0, 1.0);
+
+        let (frame, rotation) = line_end(start, Rotation::from(0), side, mm(dx), mm(dy));
+
+        assert_eq!((frame, rotation), (expected, Rotation::from(degrees)));
     }
 
     #[test]

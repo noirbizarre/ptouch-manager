@@ -86,7 +86,9 @@ mod tests {
 
     use super::*;
     use crate::document::tests::{mm, rect, text};
-    use crate::document::{Content, Image, Length, Orientation, Rotation};
+    use crate::document::{
+        Content, Fill, Image, Length, Line, Orientation, Pattern, Rotation, Shape, ShapeKind,
+    };
 
     fn label() -> Document {
         let mut document = Document::new(mm(12.0), mm(50.0));
@@ -102,6 +104,31 @@ mod tests {
             }),
         );
         document
+    }
+
+    #[test]
+    fn lines_and_shapes_are_read_back_as_they_were_written() {
+        let mut document = label();
+        document.add(
+            rect(1.0, 1.0, 20.0, 0.5),
+            Content::Line(Line {
+                pattern: Pattern::Dotted,
+            }),
+        );
+        document.add(
+            rect(1.0, 1.0, 8.0, 8.0),
+            Content::Shape(Shape {
+                kind: ShapeKind::Triangle,
+                outline: mm(0.5),
+                pattern: Pattern::Dashed,
+                fill: Fill::White,
+            }),
+        );
+
+        let json = document.to_json().expect("serializable");
+
+        assert_eq!(Document::from_json(&json).expect("readable"), document);
+        assert!(json.contains(r#""type": "line""#) && json.contains(r#""fill": "white""#));
     }
 
     #[test]

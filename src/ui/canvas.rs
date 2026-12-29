@@ -12,7 +12,9 @@ use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::text::TextRenderer;
 
 use super::store::Store;
-use crate::document::{Content, Document, Length, Media, Object, ObjectId, Orientation};
+use crate::document::{
+    Color, Content, Document, Fill, Length, Media, Object, ObjectId, Orientation, Shape, ShapeKind,
+};
 use crate::editor::Editor;
 use crate::editor::drag::{self, Handle};
 use crate::editor::view::{PADDING, Point, View, Zoom};
@@ -167,9 +169,10 @@ impl Canvas {
         }
     }
 
-    pub(super) fn drag_by(&self, dx: f64, dy: f64) {
+    pub(super) fn drag_by(&self, dx: f64, dy: f64, keep: bool) {
         if let Some(view) = self.view() {
-            self.editor().update(|editor| editor.drag(view, dx, dy));
+            self.editor()
+                .update(|editor| editor.drag(view, dx, dy, keep));
         }
     }
 
@@ -274,7 +277,12 @@ impl Canvas {
         drag.connect_drag_update(glib::clone!(
             #[weak(rename_to = canvas)]
             self,
-            move |_, dx, dy| canvas.drag_by(dx, dy)
+            move |gesture, dx, dy| {
+                let shift = gesture
+                    .current_event_state()
+                    .contains(gdk::ModifierType::SHIFT_MASK);
+                canvas.drag_by(dx, dy, shift);
+            }
         ));
         drag.connect_drag_end(glib::clone!(
             #[weak(rename_to = canvas)]
@@ -499,7 +507,11 @@ impl Canvas {
                 continue;
             }
             let mut renderer = self.imp().renderer.borrow_mut();
-            let texture = picture(object, renderer.get_or_insert_with(TextRenderer::new));
+            let texture = picture(
+                object,
+                document.background,
+                renderer.get_or_insert_with(TextRenderer::new),
+            );
             drawn.insert(
                 object.id(),
                 Drawn {
@@ -619,26 +631,48 @@ pub(super) fn kind(object: &Object) -> &'static str {
     match object.content {
         Content::Text(_) => "Text",
         Content::Image(_) => "Image",
+        Content::Line(_) => "Line",
+        Content::Shape(shape) => match shape.kind {
+            ShapeKind::Rectangle => "Rectangle",
+            ShapeKind::Ellipse => "Ellipse",
+            ShapeKind::Triangle => "Triangle",
+        },
     }
 }
 
-/// The dots of an object, black on nothing.
-fn picture(object: &Object, renderer: &mut TextRenderer) -> Option<gdk::Texture> {
+/// The dots of an object, black on nothing, except what a white fill hides: that
+/// shows the colour of the tape.
+fn picture(object: &Object, tape: Color, renderer: &mut TextRenderer) -> Option<gdk::Texture> {
     let (width, height) = (object.frame.width, object.frame.height);
     let longest = width.max(height).mm();
     let dpi = SCREEN_DPI.min(MAX_DOTS * 25.4 / longest).max(1.0) as u16;
-    let bitmap = Document::render_content(&object.content, width, height, dpi, renderer).ok()?;
-    Some(texture(&bitmap))
+    let mut render = |content| Document::render_content(content, width, height, dpi, renderer).ok();
+    let bitmap = render(&object.content)?;
+    let hidden = match object.content {
+        // The same shape filled with black covers what the white one hides.
+        Content::Shape(shape) if shape.fill == Fill::White => {
+            Some(render(&Content::Shape(Shape {
+                fill: Fill::Black,
+                ..shape
+            }))?)
+        }
+        _ => None,
+    };
+    Some(texture(&bitmap, hidden.as_ref().map(|area| (area, tape))))
 }
 
-fn texture(bitmap: &LabelBitmap) -> gdk::Texture {
+fn texture(bitmap: &LabelBitmap, hidden: Option<(&LabelBitmap, Color)>) -> gdk::Texture {
     let (width, height) = (bitmap.width(), bitmap.height());
     let mut pixels = vec![0; width as usize * height as usize * 4];
     for y in 0..height {
         for x in 0..width {
+            let at = (y as usize * width as usize + x as usize) * 4;
             if bitmap.get_pixel(x, y) {
-                let alpha = (y as usize * width as usize + x as usize) * 4 + 3;
-                pixels[alpha] = 255;
+                pixels[at + 3] = 255;
+            } else if let Some((area, color)) = hidden
+                && area.get_pixel(x, y)
+            {
+                pixels[at..at + 4].copy_from_slice(&[color.red, color.green, color.blue, 255]);
             }
         }
     }
@@ -740,12 +774,15 @@ fn draw_selection(snapshot: &gtk::Snapshot, view: View, object: &Object) {
     }
     path.close();
     let path = path.to_path();
-    // A white halo keeps the frame visible on black ink.
-    snapshot.append_stroke(&path, &gsk::Stroke::new(4.0), &white);
-    snapshot.append_stroke(&path, &gsk::Stroke::new(2.0), &accent());
+    // A box around a line would cover it: its two ends are enough.
+    if !matches!(object.content, Content::Line(_)) {
+        // A white halo keeps the frame visible on black ink.
+        snapshot.append_stroke(&path, &gsk::Stroke::new(4.0), &white);
+        snapshot.append_stroke(&path, &gsk::Stroke::new(2.0), &accent());
+    }
 
-    for handle in Handle::ALL {
-        let at = drag::handle_position(view, object, handle);
+    for handle in drag::handles(object) {
+        let at = drag::handle_position(view, object, *handle);
         let square = graphene::Rect::new(
             at.x as f32 - HANDLE_SIZE / 2.0,
             at.y as f32 - HANDLE_SIZE / 2.0,
@@ -803,6 +840,36 @@ mod tests {
         snapshot.to_node().is_some()
     }
 
+    #[rstest::rstest]
+    #[case::white(Fill::White, [255, 255])]
+    #[case::none(Fill::None, [255, 0])]
+    fn a_white_fill_is_drawn_over_what_is_behind(#[case] fill: Fill, #[case] expected: [u8; 2]) {
+        gtk::test_synced(move || {
+            let mm = Length::from_mm;
+            let mut document = Document::new(mm(12.0), mm(50.0));
+            let id = document.add(
+                crate::document::Rect::new(mm(0.0), mm(0.0), mm(8.0), mm(8.0)),
+                Content::Shape(Shape {
+                    kind: ShapeKind::Rectangle,
+                    outline: mm(0.5),
+                    pattern: crate::document::Pattern::Solid,
+                    fill,
+                }),
+            );
+
+            let object = document.object(id).expect("added");
+            let texture =
+                picture(object, document.background, &mut TextRenderer::new()).expect("drawn");
+
+            let (width, height) = (texture.width() as usize, texture.height() as usize);
+            let mut pixels = vec![0; width * height * 4];
+            texture.download(&mut pixels, width * 4);
+            // Its alpha, on the outline and in the middle.
+            let alpha = |x: usize, y: usize| pixels[(y * width + x) * 4 + 3];
+            assert_eq!([alpha(0, 0), alpha(width / 2, height / 2)], expected);
+        });
+    }
+
     #[gtk::test]
     fn scrolling_shows_an_object_without_losing_the_middle_of_a_large_one() {
         let adjustment = gtk::Adjustment::new(100.0, 0.0, 1000.0, 1.0, 10.0, 200.0);
@@ -857,7 +924,7 @@ mod tests {
 
         // The right handle.
         canvas.press(view.to_screen(mm(15.0), mm(5.0)));
-        canvas.drag_by(view.pixels(mm(4.0)), 0.0);
+        canvas.drag_by(view.pixels(mm(4.0)), 0.0, false);
         snapshot(&canvas);
         assert_eq!(drawn_size(), start);
 
@@ -873,7 +940,7 @@ mod tests {
         let view = canvas.view().expect("a label");
 
         canvas.press(view.to_screen(mm(10.0), mm(5.0)));
-        canvas.drag_by(view.pixels(mm(3.0)), 0.0);
+        canvas.drag_by(view.pixels(mm(3.0)), 0.0, false);
         canvas.release();
 
         let editor = store.snapshot();

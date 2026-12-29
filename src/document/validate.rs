@@ -4,7 +4,9 @@
 use miette::Diagnostic;
 use thiserror::Error;
 
-use super::{Content, Document, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect};
+use super::{
+    Content, Document, Fill, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect,
+};
 
 /// The font sizes `ptouch-render` accepts, in points.
 const FONT_SIZES: std::ops::RangeInclusive<f64> = 0.1..=512.0;
@@ -67,6 +69,13 @@ pub(crate) enum Issue {
     )]
     FontSize { id: ObjectId },
 
+    #[error("object {} has neither a usable outline nor a fill", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::invisible_shape),
+        help("Give it an outline from 0 to 1000 mm thick, or a fill.")
+    )]
+    InvisibleShape { id: ObjectId },
+
     #[error("object {} has no image", id.0)]
     #[diagnostic(
         code(ptouch_manager::document::empty_image),
@@ -84,6 +93,7 @@ impl Issue {
             | Self::InMargins { id }
             | Self::Unprintable { id, .. }
             | Self::FontSize { id }
+            | Self::InvisibleShape { id }
             | Self::EmptyImage { id } => Some(*id),
             Self::LabelSize { .. } | Self::Margins | Self::TapeWidth { .. } => None,
         }
@@ -97,6 +107,7 @@ impl Issue {
             Self::LabelSize { .. }
                 | Self::ObjectGeometry { .. }
                 | Self::FontSize { .. }
+                | Self::InvisibleShape { .. }
                 | Self::EmptyImage { .. }
         )
     }
@@ -165,6 +176,16 @@ impl Document {
                     issues.push(Issue::EmptyImage { id });
                 }
             }
+            // A line is all frame, which is checked below.
+            Content::Line(_) | Content::Shape(_) => {}
+        }
+
+        if let Content::Shape(shape) = &object.content
+            && (shape.outline < Length::ZERO
+                || shape.outline > MAX_LENGTH
+                || (shape.outline == Length::ZERO && shape.fill == Fill::None))
+        {
+            issues.push(Issue::InvisibleShape { id });
         }
 
         let frame = object.frame;
@@ -354,5 +375,32 @@ mod tests {
                 .help()
                 .is_some_and(|help| help.to_string().contains("24 mm"))
         );
+    }
+
+    #[rstest::rstest]
+    #[case::nothing_to_see(0.0, Fill::None, true)]
+    #[case::negative(-1.0, Fill::Black, true)]
+    #[case::a_fill_alone(0.0, Fill::White, false)]
+    #[case::an_outline_alone(0.5, Fill::None, false)]
+    fn a_shape_needs_something_to_show(
+        #[case] outline: f64,
+        #[case] fill: Fill,
+        #[case] refused: bool,
+    ) {
+        let mut document = Document::new(Length::from_mm(12.0), Length::from_mm(50.0));
+        let mm = Length::from_mm;
+        let id = document.add(
+            Rect::new(mm(5.0), mm(2.0), mm(8.0), mm(8.0)),
+            Content::Shape(crate::document::Shape {
+                kind: crate::document::ShapeKind::Ellipse,
+                outline: mm(outline),
+                pattern: crate::document::Pattern::Solid,
+                fill,
+            }),
+        );
+
+        let issues = document.validate(None);
+
+        assert_eq!(issues.contains(&Issue::InvisibleShape { id }), refused);
     }
 }

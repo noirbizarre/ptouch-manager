@@ -9,13 +9,13 @@ pub(crate) mod view;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub(crate) use commands::TextField;
+pub(crate) use commands::{StrokeField, TextField};
 pub(crate) use label::Side;
 
 use drag::Handle;
 use view::{Point, View, Zoom};
 
-use crate::document::{Content, Document, Length, Object, ObjectId, Rect};
+use crate::document::{Content, Document, Length, Object, ObjectId, Rect, Rotation};
 
 /// How many steps can be undone.
 const HISTORY: usize = 100;
@@ -30,6 +30,7 @@ struct Drag {
     /// The frame when the pointer was pressed: every motion starts from it, so
     /// that rounding does not accumulate.
     start: Rect,
+    rotation: Rotation,
     handle: Option<Handle>,
     /// What undoing the gesture goes back to.
     before: Rc<Document>,
@@ -205,6 +206,7 @@ impl Editor {
             Some(Drag {
                 object,
                 start: document.object(object)?.frame,
+                rotation: document.object(object)?.rotation,
                 handle,
                 before: Rc::new(document.clone()),
             })
@@ -214,8 +216,9 @@ impl Editor {
         self.drag = drag;
     }
 
-    /// Move or resize, by the distance travelled since the press.
-    pub(crate) fn drag(&mut self, view: View, dx: f64, dy: f64) {
+    /// Move or resize, by the distance travelled since the press. `keep` holds
+    /// the proportions, which an image always does.
+    pub(crate) fn drag(&mut self, view: View, dx: f64, dy: f64, keep: bool) {
         let (Some(current), Some(document)) = (&self.drag, &mut self.document) else {
             return;
         };
@@ -228,13 +231,25 @@ impl Editor {
             return;
         };
         let (dx, dy) = (view.length(dx), view.length(dy));
-        let proportional = matches!(object.content, Content::Image(_));
-        object.frame = match current.handle {
-            Some(handle) => {
-                drag::resized(current.start, object.rotation, handle, dx, dy, proportional)
+        let proportional = keep || matches!(object.content, Content::Image(_));
+        match current.handle {
+            // Its ends go where the pointer takes them.
+            Some(handle) if matches!(object.content, Content::Line(_)) => {
+                (object.frame, object.rotation) =
+                    drag::line_end(current.start, current.rotation, handle.x, dx, dy);
             }
-            None => kept_on(size, drag::moved(current.start, dx, dy)),
-        };
+            Some(handle) => {
+                object.frame = drag::resized(
+                    current.start,
+                    current.rotation,
+                    handle,
+                    dx,
+                    dy,
+                    proportional,
+                );
+            }
+            None => object.frame = kept_on(size, drag::moved(current.start, dx, dy)),
+        }
     }
 
     /// End the gesture, which then counts as one step to undo.

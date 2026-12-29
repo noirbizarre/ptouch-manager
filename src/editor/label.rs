@@ -136,7 +136,7 @@ impl Editor {
                         fitted(proportions, room.width, room.height)
                     }
                     Content::Image(_) => (frame.width, frame.height),
-                    Content::Text(_) => {
+                    Content::Text(_) | Content::Line(_) | Content::Shape(_) => {
                         (frame.width.min(room.width), frame.height.min(room.height))
                     }
                 };

@@ -1,4 +1,4 @@
-//! What a label holds: positioned texts and images.
+//! What a label holds: positioned texts, images, lines and shapes.
 
 use std::sync::Arc;
 
@@ -121,12 +121,63 @@ mod shared_base64 {
     }
 }
 
-/// Shapes, barcodes and QR codes become new variants.
+/// How a line or an outline is drawn. Dashes and gaps have fixed lengths.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Pattern {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// A straight line: as long as its frame is wide, and as thick as it is high.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Line {
+    #[serde(default)]
+    pub(crate) pattern: Pattern,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ShapeKind {
+    #[default]
+    Rectangle,
+    Ellipse,
+    /// Isosceles, its apex at the top and its base at the bottom of the frame.
+    Triangle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Fill {
+    #[default]
+    None,
+    Black,
+    /// Nothing is printed, and what is behind is hidden.
+    White,
+}
+
+/// A shape filling its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Shape {
+    pub(crate) kind: ShapeKind,
+    /// Drawn inside the frame. Zero draws no outline.
+    pub(crate) outline: Length,
+    #[serde(default)]
+    pub(crate) pattern: Pattern,
+    #[serde(default)]
+    pub(crate) fill: Fill,
+}
+
+/// Barcodes, tables and frames become new variants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Content {
     Text(Text),
     Image(Image),
+    Line(Line),
+    Shape(Shape),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
