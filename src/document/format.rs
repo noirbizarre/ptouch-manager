@@ -87,7 +87,8 @@ mod tests {
     use super::*;
     use crate::document::tests::{mm, rect, text};
     use crate::document::{
-        Content, Fill, Image, Length, Line, Orientation, Pattern, Rotation, Shape, ShapeKind,
+        Content, Fill, Frame, FrameKind, Image, Length, Line, Orientation, Pattern, Rotation,
+        Shape, ShapeKind,
     };
 
     fn label() -> Document {
@@ -129,6 +130,28 @@ mod tests {
 
         assert_eq!(Document::from_json(&json).expect("readable"), document);
         assert!(json.contains(r#""type": "line""#) && json.contains(r#""fill": "white""#));
+    }
+
+    #[test]
+    fn frames_are_read_back_as_they_were_written() {
+        let mut document = label();
+        for style in FrameKind::ALL {
+            document.add(
+                rect(1.0, 1.0, 20.0, 8.0),
+                Content::Frame(Frame {
+                    style,
+                    thickness: mm(0.5),
+                    corner: mm(2.0),
+                    white: true,
+                    follow: true,
+                }),
+            );
+        }
+
+        let json = document.to_json().expect("serializable");
+
+        assert_eq!(Document::from_json(&json).expect("readable"), document);
+        assert!(json.contains(r#""style": "pearl_border""#));
     }
 
     #[test]

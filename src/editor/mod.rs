@@ -9,7 +9,7 @@ pub(crate) mod view;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub(crate) use commands::{StrokeField, TextField};
+pub(crate) use commands::{FrameField, StrokeField, TextField};
 pub(crate) use label::Side;
 
 use drag::Handle;
@@ -32,6 +32,8 @@ struct Drag {
     /// that rounding does not accumulate.
     start: Rect,
     rotation: Rotation,
+    /// Whether the object is a frame that follows the label.
+    follow: bool,
     handle: Option<Handle>,
     /// What undoing the gesture goes back to.
     before: Rc<Document>,
@@ -120,6 +122,7 @@ impl Editor {
         };
         let before = document.clone();
         change(document);
+        document.fit_frames();
         if *document == before {
             return;
         }
@@ -231,6 +234,7 @@ impl Editor {
                 object,
                 start: document.object(object)?.frame,
                 rotation: document.object(object)?.rotation,
+                follow: following(document.object(object)?),
                 handle,
                 before: Rc::new(document.clone()),
             })
@@ -274,6 +278,9 @@ impl Editor {
             }
             None => object.frame = kept_on(size, drag::moved(current.start, dx, dy)),
         }
+        // Placed by hand, a frame stays where it was put.
+        let placed = object.frame != current.start || object.rotation != current.rotation;
+        follow(object, current.follow && !placed);
     }
 
     /// End the gesture, which then counts as one step to undo.
@@ -294,6 +301,16 @@ impl Editor {
         self.drag
             .as_ref()
             .is_some_and(|drag| drag.object == id && drag.handle.is_some())
+    }
+}
+
+fn following(object: &Object) -> bool {
+    matches!(object.content, Content::Frame(frame) if frame.follow)
+}
+
+fn follow(object: &mut Object, follow: bool) {
+    if let Content::Frame(frame) = &mut object.content {
+        frame.follow = follow;
     }
 }
 

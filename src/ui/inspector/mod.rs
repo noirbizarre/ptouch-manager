@@ -1,10 +1,11 @@
 //! The properties inspector. It shows the settings of what is selected: the
-//! label when nothing is, then those of the text, image, line or shape.
+//! label when nothing is, then those of the text, image, line, shape or frame.
 //!
 //! Every group follows the editor and changes it. So that showing a value is not
 //! taken for an edit, a group ignores its widgets while it sets them, and sets
 //! only what differs: typing keeps its cursor.
 
+mod frame;
 mod geometry;
 mod image;
 mod label;
@@ -34,6 +35,7 @@ pub(super) struct Inspector {
     pub(super) text: text::Group,
     pub(super) image: image::Group,
     pub(super) stroke: stroke::Group,
+    pub(super) frame: frame::Group,
     pub(super) geometry: geometry::Group,
     pub(super) problems: problems::Group,
 }
@@ -43,6 +45,7 @@ pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspecto
     let text = text::build(editor);
     let image = image::build(editor);
     let stroke = stroke::build(editor);
+    let frame = frame::build(editor);
     let geometry = geometry::build(editor);
     let problems = problems::build(editor);
 
@@ -53,6 +56,7 @@ pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspecto
         &text.group,
         &image.group,
         &stroke.group,
+        &frame.group,
         &geometry.group,
     ] {
         page.add(group);
@@ -68,6 +72,7 @@ pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspecto
         text,
         image,
         stroke,
+        frame,
         geometry,
         problems,
     }

@@ -9,6 +9,7 @@ use miette::Diagnostic;
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::document::{DOCUMENT_VERSION, LabelDocument, LabelElement, LabelObject};
 use ptouch_render::document::{ObjectContent, render_document};
+use ptouch_render::frame::{self, FrameFill, FrameStyle};
 use ptouch_render::image_loader::{self, ImageLoadOptions};
 use ptouch_render::layout::{ContentBox, PositionMode, TextBox, VerticalAlign};
 use ptouch_render::shape::{self, ShapeFill, ShapeStyle};
@@ -19,8 +20,8 @@ use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRende
 use thiserror::Error;
 
 use super::{
-    Align, Content, Document, Fill, Issue, Length, Media, Object, Orientation, Pattern, Rect,
-    ShapeKind, Text,
+    Align, Content, Document, Fill, Frame, FrameKind, Issue, Length, Media, Object, Orientation,
+    Pattern, Rect, Shape, ShapeKind, Text,
 };
 
 #[derive(Debug, Error, Diagnostic)]
@@ -114,6 +115,43 @@ impl Document {
         label.render(&media, renderer)
     }
 
+    /// The dots a white fill covers in an upright object of `width` by
+    /// `height`, `None` for an object that hides nothing: the canvas shows the
+    /// tape there.
+    pub(crate) fn hidden_area(
+        content: &Content,
+        width: Length,
+        height: Length,
+        dpi: u16,
+    ) -> Option<LabelBitmap> {
+        // The engine rounds the box in the same way.
+        let (width, height) = (
+            width.dots(dpi).max(1) as u32,
+            height.dots(dpi).max(1) as u32,
+        );
+        let layer = match content {
+            Content::Shape(shape) => shape_style(*shape).raster(width, height, dpi),
+            Content::Frame(frame) => frame_style(*frame).raster(width, height, dpi),
+            Content::Text(_) | Content::Image(_) | Content::Line(_) => return None,
+        };
+        layer.ok()?.coverage
+    }
+
+    /// A frame alone, for the list of styles.
+    pub(crate) fn frame_sample(
+        frame: Frame,
+        width: Length,
+        height: Length,
+        dpi: u16,
+    ) -> Option<LabelBitmap> {
+        let (width, height) = (
+            width.dots(dpi).max(1) as u32,
+            height.dots(dpi).max(1) as u32,
+        );
+        let layer = frame_style(frame).raster(width, height, dpi).ok()?;
+        Some(layer.ink)
+    }
+
     pub(crate) fn to_ptouch(&self, media: &Media) -> LabelDocument {
         LabelDocument {
             version: DOCUMENT_VERSION,
@@ -204,21 +242,57 @@ fn content(content: &Content, height: Length, dpi: u16) -> ObjectContent {
             pattern: stroke(line.pattern),
         },
         Content::Shape(shape) => ObjectContent::Shape {
-            style: ShapeStyle {
-                kind: match shape.kind {
-                    ShapeKind::Rectangle => shape::ShapeKind::Rectangle,
-                    ShapeKind::Ellipse => shape::ShapeKind::Ellipse,
-                    ShapeKind::Triangle => shape::ShapeKind::Triangle,
-                },
-                fill: match shape.fill {
-                    Fill::None => ShapeFill::None,
-                    Fill::Black => ShapeFill::Ink,
-                    Fill::White => ShapeFill::Paper,
-                },
-                stroke_width_mm: shape.outline.mm(),
-                pattern: stroke(shape.pattern),
-            },
+            style: shape_style(*shape),
         },
+        Content::Frame(frame) => ObjectContent::Frame {
+            style: frame_style(*frame),
+        },
+    }
+}
+
+fn shape_style(shape: Shape) -> ShapeStyle {
+    ShapeStyle {
+        kind: match shape.kind {
+            ShapeKind::Rectangle => shape::ShapeKind::Rectangle,
+            ShapeKind::Ellipse => shape::ShapeKind::Ellipse,
+            ShapeKind::Triangle => shape::ShapeKind::Triangle,
+        },
+        fill: match shape.fill {
+            Fill::None => ShapeFill::None,
+            Fill::Black => ShapeFill::Ink,
+            Fill::White => ShapeFill::Paper,
+        },
+        stroke_width_mm: shape.outline.mm(),
+        pattern: stroke(shape.pattern),
+    }
+}
+
+fn frame_style(frame: Frame) -> FrameStyle {
+    use frame::FrameKind as Engine;
+    FrameStyle {
+        kind: match frame.style {
+            FrameKind::Simple => Engine::Simple,
+            FrameKind::Double => Engine::Double,
+            FrameKind::ThickThin => Engine::ThickThin,
+            FrameKind::Rounded => Engine::Rounded,
+            FrameKind::Chamfered => Engine::Chamfered,
+            FrameKind::Notched => Engine::Notched,
+            FrameKind::Brackets => Engine::Brackets,
+            FrameKind::Stitched => Engine::Stitched,
+            FrameKind::CornerStars => Engine::CornerStars,
+            FrameKind::CornerDiamonds => Engine::CornerDiamonds,
+            FrameKind::CornerScrolls => Engine::CornerScrolls,
+            FrameKind::PearlBorder => Engine::PearlBorder,
+            FrameKind::Scalloped => Engine::Scalloped,
+            FrameKind::Badge => Engine::Badge,
+        },
+        fill: if frame.white {
+            FrameFill::Paper
+        } else {
+            FrameFill::None
+        },
+        stroke_width_mm: frame.thickness.mm(),
+        corner_size_mm: frame.corner.mm(),
     }
 }
 
@@ -281,7 +355,7 @@ mod tests {
 
     use super::*;
     use crate::document::tests::{mm, rect, text};
-    use crate::document::{FontSize, Image, Line, Rotation, Shape};
+    use crate::document::{FontSize, Image, Line, Rotation};
 
     /// A black square as SVG: no fixture file, and no font to depend on.
     fn black_square() -> Content {
@@ -388,6 +462,67 @@ mod tests {
         // A pattern may end on a gap.
         assert!((101..=110).contains(&right), "{right}");
         assert_eq!((10..right).any(|x| !bitmap.get_pixel(x, 32)), broken);
+    }
+
+    fn border(style: FrameKind, white: bool) -> Frame {
+        Frame {
+            style,
+            thickness: mm(0.5),
+            corner: mm(2.0),
+            white,
+            follow: false,
+        }
+    }
+
+    #[test]
+    fn every_style_of_frame_is_drawn_within_its_box() {
+        let mut drawn = Vec::new();
+        for style in FrameKind::ALL {
+            let mut document = Document::new(mm(12.0), mm(50.0));
+            document.add(frame(10, 4, 200, 60), Content::Frame(border(style, false)));
+
+            let bitmap = render(&document);
+
+            let [left, top, right, bottom] = ink(&bitmap).expect("ink");
+            assert!(
+                left >= 10 && top >= 4 && right <= 210 && bottom <= 64,
+                "{style:?}"
+            );
+            assert!(!bitmap.get_pixel(110, 34), "{style:?}");
+            assert!(!drawn.contains(&bitmap), "{style:?} looks like another");
+            drawn.push(bitmap);
+        }
+    }
+
+    #[test]
+    fn a_wider_frame_keeps_its_thickness() {
+        let thickness = |width| {
+            let mut document = Document::new(mm(12.0), mm(50.0));
+            document.add(
+                frame(10, 4, width, 60),
+                Content::Frame(border(FrameKind::Simple, false)),
+            );
+            let bitmap = render(&document);
+            (10..).take_while(|&x| bitmap.get_pixel(x, 34)).count()
+        };
+
+        assert_eq!(thickness(60), thickness(300));
+        assert!(thickness(60) > 1);
+    }
+
+    #[test]
+    fn a_white_frame_hides_what_is_behind_it() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(10, 4, 60, 60), black_square());
+        document.add(
+            frame(10, 4, 60, 60),
+            Content::Frame(border(FrameKind::Simple, true)),
+        );
+
+        let bitmap = render(&document);
+
+        assert!(bitmap.get_pixel(10, 34));
+        assert!(!bitmap.get_pixel(40, 34));
     }
 
     #[test]

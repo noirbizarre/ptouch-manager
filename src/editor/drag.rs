@@ -142,6 +142,11 @@ pub(crate) fn object_at(view: View, objects: &[Object], point: Point) -> Option<
                         let band = view.pixels(shape.outline) + OBJECT_REACH;
                         on_outline(shape.kind, half, band, (across, down))
                     }
+                    // Likewise, and all of its lines and ornaments are its edge.
+                    Content::Frame(border) if !border.white => {
+                        let band = 3.0 * view.pixels(border.thickness) + OBJECT_REACH;
+                        on_outline(ShapeKind::Rectangle, half, band, (across, down))
+                    }
                     _ => true,
                 }
         })
@@ -468,6 +473,33 @@ mod tests {
         #[case] expected: Direction,
     ) {
         assert_eq!(Handle { x, y }.direction(Rotation::from(degrees)), expected);
+    }
+
+    #[rstest]
+    #[case::transparent_on_its_edge(false, at(3.0, 50.0), true)]
+    #[case::transparent_in_its_middle(false, at(100.0, 50.0), false)]
+    #[case::white_in_its_middle(true, at(100.0, 50.0), true)]
+    fn a_transparent_frame_is_taken_by_its_edge(
+        #[case] white: bool,
+        #[case] point: Point,
+        #[case] taken: bool,
+    ) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(
+            rect(0.0, 0.0, 20.0, 10.0),
+            Content::Frame(crate::document::Frame {
+                style: crate::document::FrameKind::Double,
+                thickness: mm(0.5),
+                corner: mm(2.0),
+                white,
+                follow: false,
+            }),
+        );
+
+        assert_eq!(
+            object_at(view(), document.objects(), point).is_some(),
+            taken
+        );
     }
 
     #[test]

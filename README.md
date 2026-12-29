@@ -19,7 +19,7 @@ A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
 It detects Brother P-touch printers on USB and shows their status and tape. A new
 label takes the width of the installed tape and is 50 mm long. You can add texts,
-images, lines and shapes, select, move, resize, rotate, duplicate and delete
+images, lines, shapes and frames, select, move, resize, rotate, duplicate and delete
 them, and change
 the settings of the label. You can save a label to a file and open it again, and
 preview it and print it on a USB printer.
@@ -71,7 +71,11 @@ Click an object to select it, drag it to move it, and drag a handle to resize it
 An image keeps its proportions, and holding `Shift` keeps those of any object. A
 line has a handle at each end: dragging one changes its length and its angle. A
 shape without a fill is selected by its outline, so that what it surrounds stays
-reachable. Double-click a text to edit its content, and
+reachable.
+
+A frame has 14 styles, and keeps its thickness and corners when resized. A new one
+surrounds the label inside its margins and follows it as the label changes, until
+you move, resize or rotate it. Double-click a text to edit its content, and
 right-click an object to duplicate, delete or reorder it. The properties show the
 settings of the selected object, or those of the label when nothing is selected.
 `Ctrl` with the mouse wheel zooms around the pointer. With the canvas focused:

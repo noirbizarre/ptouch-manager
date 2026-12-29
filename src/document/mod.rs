@@ -21,7 +21,8 @@ pub(crate) use format::FormatError;
 pub(crate) use load::{LoadError, Loaded, load as load_image};
 pub(crate) use media::Media;
 pub(crate) use object::{
-    Align, Content, Fill, Image, Line, Object, ObjectId, Pattern, Rect, Shape, ShapeKind, Text,
+    Align, Content, Fill, Frame, FrameKind, Image, Line, Object, ObjectId, Pattern, Rect, Shape,
+    ShapeKind, Text,
 };
 pub(crate) use render::RenderError;
 pub(crate) use units::{FontSize, Length, Rotation};
@@ -182,6 +183,33 @@ impl Document {
     pub(crate) fn send_to_back(&mut self, id: ObjectId) {
         if let Some(object) = self.remove(id) {
             self.objects.insert(0, object);
+        }
+    }
+
+    /// The area inside the margins.
+    pub(crate) fn content_area(&self) -> Rect {
+        let (width, height) = self.size();
+        let margins = self.margins;
+        Rect::new(
+            margins.left,
+            margins.top,
+            width - margins.left - margins.right,
+            height - margins.top - margins.bottom,
+        )
+    }
+
+    /// Put the frames that follow the label back around it.
+    pub(crate) fn fit_frames(&mut self) {
+        let area = self.content_area();
+        // Margins that leave no room are a problem of their own.
+        if area.width <= Length::ZERO || area.height <= Length::ZERO {
+            return;
+        }
+        for object in &mut self.objects {
+            if matches!(object.content, Content::Frame(Frame { follow: true, .. })) {
+                object.frame = area;
+                object.rotation = Rotation::default();
+            }
         }
     }
 
