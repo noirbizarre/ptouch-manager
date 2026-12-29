@@ -486,3 +486,57 @@ fn a_copy_as_tall_as_the_margins_stays_inside_them() {
     );
     assert_eq!(editor.document().expect("open").validate(None), []);
 }
+
+#[test]
+fn a_label_is_modified_until_it_is_back_to_what_was_saved() {
+    let mut editor = editor();
+    assert!(!editor.modified(), "nothing to lose in an untouched label");
+
+    editor.add_text();
+    assert!(editor.modified());
+    editor.undo();
+    assert!(!editor.modified());
+    editor.redo();
+
+    let written = std::rc::Rc::new(editor.document().expect("open").clone());
+    editor.saved(editor.label(), written, "a.ptlabel".into());
+    assert!(!editor.modified());
+    editor.undo();
+    assert!(editor.modified());
+}
+
+#[test]
+fn a_change_made_while_saving_is_still_to_be_saved() {
+    let mut editor = editor();
+    editor.add_text();
+    let written = std::rc::Rc::new(editor.document().expect("open").clone());
+
+    editor.add_text();
+    editor.saved(editor.label(), written, "a.ptlabel".into());
+
+    assert!(editor.modified());
+    assert_eq!(editor.file(), Some(std::path::Path::new("a.ptlabel")));
+}
+
+#[test]
+fn a_label_from_a_file_has_nothing_to_save() {
+    let mut editor = editor();
+    let document = editor.document().expect("open").clone();
+
+    editor.open_file(document, "a.ptlabel".into());
+
+    assert!(!editor.modified());
+    assert!(!editor.can_undo());
+}
+
+#[test]
+fn a_write_of_a_label_since_replaced_is_forgotten() {
+    let mut editor = editor();
+    editor.add_text();
+    let (label, written) = (editor.label(), editor.document().expect("open").clone());
+
+    editor.open(written.clone());
+    editor.saved(label, std::rc::Rc::new(written), "old.ptlabel".into());
+
+    assert_eq!(editor.file(), None);
+}

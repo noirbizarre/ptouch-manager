@@ -5,6 +5,7 @@
 //! implementation and one enabled state.
 
 mod canvas;
+mod files;
 mod inspector;
 mod palette;
 mod print;
@@ -16,8 +17,8 @@ mod window;
 
 use std::sync::Arc;
 
-use adw::glib;
 use adw::prelude::*;
+use adw::{glib, gtk};
 
 use crate::printer::{Backend, usb::Usb};
 
@@ -31,6 +32,9 @@ pub(crate) const APP_ID: &str = "io.github.noirbizarre.PtouchManager";
 /// the primary menu button by itself.
 const ACCELERATORS: &[(&str, &[&str])] = &[
     ("win.new", &["<Control>n"]),
+    ("win.open", &["<Control>o"]),
+    ("win.save", &["<Control>s"]),
+    ("win.save-as", &["<Shift><Control>s"]),
     ("win.print", &["<Control>p"]),
     ("win.toggle-inspector", &["F9"]),
     ("win.refresh-printers", &["F5"]),
@@ -63,6 +67,25 @@ pub(crate) fn activate(app: &adw::Application) {
     activate_with(app, Arc::new(Usb));
 }
 
+/// Present the main window and open the first of `files` in it: it edits one
+/// label at a time.
+pub(crate) fn open(app: &adw::Application, files: &[adw::gio::File]) {
+    activate(app);
+    open_in(app, files);
+}
+
+fn open_in(app: &adw::Application, files: &[adw::gio::File]) {
+    let window = app.windows().into_iter().next();
+    if let (Some(window), Some(file)) = (window, files.first()) {
+        // A URI keeps any file name, which a string of a path might not.
+        let _ = gtk::prelude::WidgetExt::activate_action(
+            &window,
+            "win.open-uri",
+            Some(&file.uri().to_variant()),
+        );
+    }
+}
+
 /// [`activate`] with the source of printers chosen, so tests can avoid USB.
 fn activate_with(app: &adw::Application, backend: Arc<dyn Backend>) {
     // A second launch activates the running instance: reuse its window.
@@ -89,8 +112,6 @@ fn activate_with(app: &adw::Application, backend: Arc<dyn Backend>) {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-
-    use adw::gtk;
 
     use super::*;
 

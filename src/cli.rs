@@ -10,6 +10,9 @@ use clap::Parser;
 #[derive(Debug, Parser)]
 #[command(name = "ptouch-manager", version, about, long_about = None)]
 pub struct Cli {
+    /// A label file to open.
+    pub file: Option<std::path::PathBuf>,
+
     /// Increase verbosity. Repeat for more.
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,

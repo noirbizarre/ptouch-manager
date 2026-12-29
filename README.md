@@ -20,8 +20,8 @@ using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
 It detects Brother P-touch printers on USB and shows their status and tape. A new
 label takes the width of the installed tape and is 50 mm long. You can add texts
 and images, select, move, resize, rotate, duplicate and delete them, and change
-the settings of the label. You can preview a label and print it on a USB
-printer. You cannot save a label yet.
+the settings of the label. You can save a label to a file and open it again, and
+preview it and print it on a USB printer.
 
 ## Installation
 
@@ -36,12 +36,15 @@ It is built on Arch Linux and needs GTK4 and libadwaita installed.
 ## Usage
 
 ```bash
-ptouch-manager
+ptouch-manager              # start with no label open
+ptouch-manager port.ptlabel # open a label
 ```
 
 | Shortcut | Action |
 |---|---|
 | `Ctrl+N` | New label |
+| `Ctrl+O` | Open a label |
+| `Ctrl+S`, `Ctrl+Shift+S` | Save the label, or save it under another name |
 | `Ctrl+Z`, `Ctrl+Shift+Z` or `Ctrl+Y` | Undo or redo |
 | `Delete` | Delete the selected object |
 | `Ctrl+D` | Duplicate the selected object |
@@ -53,6 +56,13 @@ ptouch-manager
 | `F10` | Open the main menu |
 | `Ctrl+W` | Close the window |
 | `Ctrl+Q` | Quit |
+
+## Label files
+
+A label is saved in a `.ptlabel` file. Its images are inside the file, so the
+label stays complete when the file moves to another computer. The title shows a
+dot while the label has changes to save, and you are asked before they are lost.
+A file saved by a newer version is refused: update P-Touch Manager to open it.
 
 ## Label canvas
 

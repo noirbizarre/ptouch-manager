@@ -6,6 +6,7 @@ pub(crate) mod drag;
 mod label;
 pub(crate) mod view;
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub(crate) use commands::TextField;
@@ -44,14 +45,52 @@ pub(crate) struct Editor {
     past: Vec<Rc<Document>>,
     future: Vec<Rc<Document>>,
     group: Option<Group>,
+    /// Where the label was read from or written to.
+    file: Option<PathBuf>,
+    /// The label as it is on disk, or as it was created.
+    saved: Option<Rc<Document>>,
+    /// Numbers the labels opened, to tell whether a write is about this one.
+    label: u64,
 }
 
 impl Editor {
+    /// Start on a label that is in no file.
     pub(crate) fn open(&mut self, document: Document) {
         *self = Self {
+            label: self.label + 1,
+            saved: Some(Rc::new(document.clone())),
             document: Some(document),
             ..Self::default()
         };
+    }
+
+    /// Start on a label read from a file.
+    pub(crate) fn open_file(&mut self, document: Document, path: PathBuf) {
+        self.open(document);
+        self.file = Some(path);
+    }
+
+    /// `document` of this label is now in `path`. It may be older than what is
+    /// being edited, which then still has changes to save.
+    pub(crate) fn saved(&mut self, label: u64, document: Rc<Document>, path: PathBuf) {
+        if label == self.label {
+            self.saved = Some(document);
+            self.file = Some(path);
+        }
+    }
+
+    pub(crate) fn label(&self) -> u64 {
+        self.label
+    }
+
+    pub(crate) fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// Whether something would be lost by leaving the label. A new label that
+    /// was not touched holds nothing to lose.
+    pub(crate) fn modified(&self) -> bool {
+        self.document.as_ref() != self.saved.as_deref()
     }
 
     pub(crate) fn document(&self) -> Option<&Document> {

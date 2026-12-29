@@ -11,11 +11,12 @@ use adw::{gio, glib, gtk};
 use miette::Diagnostic;
 
 use super::canvas::Canvas;
+use super::files::{self, Files};
 use super::inspector::Inspector;
 use super::printers::Controller;
 use super::store::Store;
 use super::{EDIT_SHORTCUTS, inspector, palette, print};
-use crate::document::{Content, Document, Length, Media, load_image};
+use crate::document::{Content, Document, Length, Media, file_name, load_image};
 use crate::editor::Editor as Editing;
 use crate::printer::{Backend, Printers, Problem, State};
 
@@ -45,6 +46,7 @@ pub(super) struct Editor {
     toasts: adw::ToastOverlay,
     preview: Rc<print::Preview>,
     printing: gtk::Spinner,
+    files: Rc<Files>,
 }
 
 pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor {
@@ -128,8 +130,11 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     );
     window.add_breakpoint(narrow);
 
-    add_actions(&window, &pages, &split, &title, &inspector_button);
-    add_new_label_action(&window, &printers, &editing);
+    add_actions(&window, &split);
+    // Before printing watches the window close: changes are asked about first.
+    let files = files::add(&window, &editing);
+    add_new_label_action(&window, &printers, &editing, &files);
+    show_label(&window, &editing, &pages, &title, &inspector_button);
     add_editor_actions(&window, &editing, &canvas);
     add_selection_actions(&window, &editing, &split, &inspector);
     add_image_actions(&window, &editing, &canvas, &toasts);
@@ -153,6 +158,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         toasts,
         preview,
         printing,
+        files,
     }
 }
 
@@ -562,22 +568,60 @@ fn add_new_label_action(
     window: &adw::ApplicationWindow,
     printers: &Controller,
     editing: &Store<Editing>,
+    files: &Rc<Files>,
 ) {
-    // A second handler on the action that opens the editor.
-    let Some(new) = window
-        .lookup_action("new")
-        .and_downcast::<gio::SimpleAction>()
-    else {
-        return;
-    };
+    let new = gio::SimpleAction::new("new", None);
     new.connect_activate(glib::clone!(
         #[strong]
         printers,
         #[strong]
         editing,
+        #[weak]
+        files,
         move |_, _| {
-            let document = new_label(&printers.store.snapshot());
-            editing.update(|editing| editing.open(document));
+            let (printers, editing) = (printers.clone(), editing.clone());
+            files.confirm_discard(move || {
+                let document = new_label(&printers.store.snapshot());
+                editing.update(|editing| editing.open(document));
+            });
+        }
+    ));
+    window.add_action(&new);
+}
+
+/// Show the editor once a label is open, and name it in the title, marked while
+/// it has changes to save.
+fn show_label(
+    window: &adw::ApplicationWindow,
+    editing: &Store<Editing>,
+    pages: &gtk::Stack,
+    title: &adw::WindowTitle,
+    inspector_button: &gtk::ToggleButton,
+) {
+    let toggle_inspector = window
+        .lookup_action("toggle-inspector")
+        .and_downcast::<gio::SimpleAction>();
+    editing.subscribe(glib::clone!(
+        #[weak]
+        pages,
+        #[weak]
+        title,
+        #[weak]
+        inspector_button,
+        move |editor| {
+            if editor.document().is_none() {
+                return;
+            }
+            pages.set_visible_child_name("editor");
+            inspector_button.set_visible(true);
+            if let Some(action) = &toggle_inspector {
+                action.set_enabled(true);
+            }
+            let name = editor
+                .file()
+                .map_or_else(|| "Untitled Label".to_owned(), file_name);
+            let mark = if editor.modified() { "• " } else { "" };
+            title.set_title(&format!("{mark}{name}"));
         }
     ));
 }
@@ -644,6 +688,9 @@ fn header(
 
     let menu = gio::Menu::new();
     menu.append(Some("_New Label"), Some("win.new"));
+    menu.append(Some("_Open…"), Some("win.open"));
+    menu.append(Some("_Save"), Some("win.save"));
+    menu.append(Some("Save _As…"), Some("win.save-as"));
     menu.append(Some("_Undo"), Some("win.undo"));
     menu.append(Some("Re_do"), Some("win.redo"));
     menu.append(Some("_Properties"), Some("win.toggle-inspector"));
@@ -686,21 +733,26 @@ fn empty_state() -> adw::StatusPage {
         .css_classes(["pill", "suggested-action"])
         .build();
 
+    let open = gtk::Button::builder()
+        .label("_Open Label…")
+        .use_underline(true)
+        .action_name("win.open")
+        .halign(gtk::Align::Center)
+        .css_classes(["pill"])
+        .build();
+    let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    buttons.append(&new);
+    buttons.append(&open);
+
     adw::StatusPage::builder()
         .icon_name("document-new-symbolic")
         .title("No Label Open")
-        .description("Create a label to start editing.")
-        .child(&new)
+        .description("Create a label, or open one you saved.")
+        .child(&buttons)
         .build()
 }
 
-fn add_actions(
-    window: &adw::ApplicationWindow,
-    pages: &gtk::Stack,
-    split: &adw::OverlaySplitView,
-    title: &adw::WindowTitle,
-    inspector_button: &gtk::ToggleButton,
-) {
+fn add_actions(window: &adw::ApplicationWindow, split: &adw::OverlaySplitView) {
     let toggle_inspector = gio::SimpleAction::new("toggle-inspector", None);
     toggle_inspector.set_enabled(false);
     toggle_inspector.connect_activate(glib::clone!(
@@ -709,25 +761,6 @@ fn add_actions(
         move |_, _| split.set_show_sidebar(!split.shows_sidebar())
     ));
     window.add_action(&toggle_inspector);
-
-    let new = gio::SimpleAction::new("new", None);
-    new.connect_activate(glib::clone!(
-        #[weak]
-        pages,
-        #[weak]
-        title,
-        #[weak]
-        inspector_button,
-        #[weak]
-        toggle_inspector,
-        move |_, _| {
-            pages.set_visible_child_name("editor");
-            title.set_title("Untitled Label");
-            inspector_button.set_visible(true);
-            toggle_inspector.set_enabled(true);
-        }
-    ));
-    window.add_action(&new);
 
     let about = gio::SimpleAction::new("about", None);
     about.connect_activate(glib::clone!(
@@ -750,6 +783,8 @@ fn add_actions(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use rstest::rstest;
 
     use super::*;
@@ -1154,6 +1189,7 @@ mod tests {
     #[gtk::test]
     fn a_window_closed_while_printing_waits_for_the_job() {
         let (printers, open) = printable(12);
+        open.0.window.set_resizable(true);
         open.activate("print");
         wait_until("the label is drawn", || can_print(&open));
         let gate = printers.hold_jobs();
@@ -1163,6 +1199,9 @@ mod tests {
         assert!(open.0.printing.is_visible());
 
         open.0.window.close();
+        assert!(open.0.window.is_visible());
+        // The label was not saved: that is asked first.
+        answer(&open, "discard");
         assert!(open.0.window.is_visible());
 
         drop(gate);
@@ -1657,5 +1696,225 @@ mod tests {
         open.activate("about");
 
         assert!(open.0.window.visible_dialog().is_some());
+    }
+
+    /// The question or the failure on screen.
+    fn alert(open: &Open) -> Option<adw::AlertDialog> {
+        open.0
+            .window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+    }
+
+    /// Answer the question on screen, as its buttons do.
+    fn answer(open: &Open, response: &str) {
+        wait_until("a question is asked", || alert(open).is_some());
+        let dialog = alert(open).expect("a question");
+        dialog.emit_by_name_with_details::<()>(
+            "response",
+            gtk::glib::Quark::from_str(response),
+            &[&response],
+        );
+        dialog.force_close();
+        wait_until("the question is gone", || {
+            alert(open).is_none_or(|next| next != dialog)
+        });
+        // What the answer starts runs after the question has closed.
+        while gtk::glib::MainContext::default().iteration(false) {}
+    }
+
+    /// A label with a text that is not saved, in a window that can show dialogs.
+    fn unsaved() -> Open {
+        let open = with_text();
+        open.0.window.set_resizable(true);
+        open
+    }
+
+    fn objects(open: &Open) -> usize {
+        let editing = open.0.editing.snapshot();
+        editing.document().expect("open").objects().len()
+    }
+
+    fn modified(open: &Open) -> bool {
+        open.0.editing.snapshot().modified()
+    }
+
+    /// Save to a new file and wait for it.
+    fn save(open: &Open) -> (tempfile::TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("port.ptlabel");
+        open.0.files.write(path.clone(), Box::new(|| ()));
+        wait_until("the label is saved", || !modified(open));
+        (directory, path)
+    }
+
+    fn open_uri(open: &Open, path: &std::path::Path) {
+        let uri = gio::File::for_path(path).uri();
+        WidgetExt::activate_action(&open.0.window, "win.open-uri", Some(&uri.to_variant()))
+            .expect("the action exists");
+    }
+
+    #[gtk::test]
+    fn saving_needs_a_label() {
+        let open = Open::new();
+        assert!(!open.enabled("save") && !open.enabled("save-as"));
+        assert!(open.enabled("open"));
+
+        open.activate("new");
+
+        assert!(open.enabled("save") && open.enabled("save-as"));
+    }
+
+    #[gtk::test]
+    fn the_title_names_the_file_and_marks_the_changes() {
+        let open = unsaved();
+        assert_eq!(open.0.title.title(), "• Untitled Label");
+
+        let _file = save(&open);
+        assert_eq!(open.0.title.title(), "port.ptlabel");
+
+        open.activate("add-text");
+        assert_eq!(open.0.title.title(), "• port.ptlabel");
+        open.activate("undo");
+        assert_eq!(open.0.title.title(), "port.ptlabel");
+    }
+
+    #[gtk::test]
+    fn a_saved_label_is_opened_again() {
+        let open = unsaved();
+        let (_directory, path) = save(&open);
+        open.activate("new");
+        assert_eq!(objects(&open), 0);
+
+        open_uri(&open, &path);
+
+        wait_until("the label is open", || {
+            open.0.title.title() == "port.ptlabel"
+        });
+        assert_eq!(objects(&open), 1);
+    }
+
+    #[gtk::test]
+    fn a_new_label_asks_before_losing_changes() {
+        let open = unsaved();
+
+        open.activate("new");
+        answer(&open, "cancel");
+        assert_eq!(objects(&open), 1);
+
+        open.activate("new");
+        answer(&open, "discard");
+        assert_eq!(objects(&open), 0);
+    }
+
+    #[gtk::test]
+    fn an_untouched_label_is_left_without_a_question() {
+        let open = Open::new();
+        open.0.window.set_resizable(true);
+        open.activate("new");
+
+        open.0.window.close();
+
+        assert!(!open.0.window.is_visible());
+    }
+
+    #[gtk::test]
+    fn saving_from_the_question_goes_on_once_the_file_is_written() {
+        let open = unsaved();
+        let (_directory, path) = save(&open);
+        open.activate("add-text");
+
+        open.activate("new");
+        answer(&open, "save");
+
+        wait_until("the new label replaces it", || objects(&open) == 0);
+        let written = crate::document::load_label(&path).expect("read");
+        assert_eq!(written.objects().len(), 2);
+    }
+
+    #[rstest]
+    #[case::kept("cancel", true)]
+    #[case::lost("discard", false)]
+    fn closing_with_changes_asks_first(#[case] response: &'static str, #[case] stays: bool) {
+        // `#[gtk::test]` does not combine with cases: run it on the GTK thread.
+        gtk::test_synced(move || {
+            adw::init().expect("GTK starts");
+            let open = unsaved();
+
+            open.0.window.close();
+            assert!(open.0.window.is_visible());
+            answer(&open, response);
+
+            assert_eq!(open.0.window.is_visible(), stays);
+        });
+    }
+
+    #[gtk::test]
+    fn a_window_closes_once_its_label_is_written() {
+        let open = unsaved();
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("port.ptlabel");
+
+        open.0.files.write(path.clone(), Box::new(|| ()));
+        open.0.window.close();
+        assert!(open.0.window.is_visible());
+
+        wait_until("the window closes", || !open.0.window.is_visible());
+        assert!(path.exists());
+    }
+
+    #[gtk::test]
+    fn a_failed_save_is_reported_and_keeps_the_label() {
+        let open = unsaved();
+        let followed = Rc::new(Cell::new(false));
+        let then = Rc::clone(&followed);
+
+        open.0.files.write(
+            PathBuf::from("/nonexistent/port.ptlabel"),
+            Box::new(move || then.set(true)),
+        );
+
+        wait_until("the failure is reported", || alert(&open).is_some());
+        let alert = alert(&open).expect("an alert");
+        assert_eq!(alert.heading().as_deref(), Some("Saving Failed"));
+        assert!(alert.body().contains("save the label elsewhere"));
+        assert!(modified(&open) && !followed.get());
+    }
+
+    #[gtk::test]
+    fn an_unreadable_file_is_reported_and_the_label_stays() {
+        let open = unsaved();
+        let _file = save(&open);
+        let (_directory, broken) = file("broken.ptlabel", b"{");
+
+        open_uri(&open, &broken);
+
+        wait_until("the failure is reported", || alert(&open).is_some());
+        assert!(
+            alert(&open)
+                .expect("an alert")
+                .body()
+                .starts_with("broken.ptlabel")
+        );
+        assert_eq!(objects(&open), 1);
+    }
+
+    #[gtk::test]
+    fn a_name_without_extension_does_not_replace_a_file_unasked() {
+        let open = unsaved();
+        let (directory, path) = file("port.ptlabel", b"kept");
+
+        open.0
+            .files
+            .write_chosen(directory.path().join("port"), Box::new(|| ()));
+        answer(&open, "cancel");
+        assert_eq!(std::fs::read(&path).expect("there"), b"kept");
+
+        open.0
+            .files
+            .write_chosen(directory.path().join("port"), Box::new(|| ()));
+        answer(&open, "replace");
+        wait_until("the file is replaced", || !modified(&open));
+        assert!(crate::document::load_label(&path).is_ok());
     }
 }
