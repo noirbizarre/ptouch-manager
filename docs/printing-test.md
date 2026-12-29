@@ -30,8 +30,12 @@ Check on the printed label:
 Measure and write down:
 
 - the length of the printed label, expected 50 mm;
-- the blank tape before the first position of the label;
-- the blank tape after its end, expected at least 2 mm.
+- the distance from the start of the label to the text, the same as the **Left**
+  value in the properties;
+- any piece of blank tape that comes out before the label.
+
+The printer adds 2 mm at each end of what it receives. Where an object is within
+2 mm of an end, the label comes out 2 mm longer for that end.
 
 ## Print a vertical label
 

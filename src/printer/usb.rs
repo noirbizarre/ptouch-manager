@@ -12,7 +12,8 @@ use rusb::{Context, Device, HotplugBuilder, UsbContext};
 
 use super::{Backend, Details, Found, Job, Link, PrinterId, Problem, Tape};
 
-/// The smallest margin Brother documents after a label, 2 mm at 180 dpi.
+/// The smallest margin Brother documents at each end of a label, 2 mm at
+/// 180 dpi.
 const MINIMUM_MARGIN_DOTS: u16 = 14;
 
 pub(crate) struct Usb;
@@ -98,9 +99,10 @@ fn check_tape(status: Option<&PrinterStatus>, label_mm: u8) -> Result<(), Proble
     }
 }
 
-/// The dots to send and how to finish the label. A printer whose margin after
-/// the label can be set adds tape there: when the label ends with that much
-/// blank, the margin replaces it, and the label comes out at its length.
+/// The dots to send and how to finish the label. A printer whose margin can be
+/// set adds that much tape before the label and after it: where the label is
+/// blank for that long, the margin replaces it, so that the label comes out at
+/// its length with everything in its place.
 fn framed(flags: DeviceFlags, label: &LabelBitmap) -> (LabelBitmap, JobOptions) {
     let mut options = JobOptions::default();
     if !flags.contains(DeviceFlags::HOST_CUT_MODE) {
@@ -108,18 +110,24 @@ fn framed(flags: DeviceFlags, label: &LabelBitmap) -> (LabelBitmap, JobOptions) 
     }
     options.trailing_margin_dots = Some(MINIMUM_MARGIN_DOTS);
     let margin = u32::from(MINIMUM_MARGIN_DOTS);
-    let Some(length) = label.width().checked_sub(margin).filter(|left| *left > 0) else {
-        return (label.clone(), options);
-    };
-    let blank =
-        (length..label.width()).all(|x| (0..label.height()).all(|y| !label.get_pixel(x, y)));
-    if !blank {
+    let width = label.width();
+    // Too short to lose two margins: something has to be sent.
+    if width <= 2 * margin {
         return (label.clone(), options);
     }
-    let mut trimmed = LabelBitmap::new(length, label.height());
+    let blank = |from: u32| {
+        (from..from + margin).all(|x| (0..label.height()).all(|y| !label.get_pixel(x, y)))
+    };
+    let start = if blank(0) { margin } else { 0 };
+    let end = if blank(width - margin) {
+        width - margin
+    } else {
+        width
+    };
+    let mut trimmed = LabelBitmap::new(end - start, label.height());
     for y in 0..label.height() {
-        for x in 0..length {
-            trimmed.set_pixel(x, y, label.get_pixel(x, y));
+        for x in start..end {
+            trimmed.set_pixel(x - start, y, label.get_pixel(x, y));
         }
     }
     (trimmed, options)
@@ -307,28 +315,43 @@ mod tests {
         );
     }
 
-    /// A label 100 dots long with one dot printed at `x`.
-    fn label(x: u32) -> LabelBitmap {
+    /// A label 100 dots long with dots printed at `columns`.
+    fn label(columns: &[u32]) -> LabelBitmap {
         let mut label = LabelBitmap::new(100, 8);
-        label.set_pixel(x, 3, true);
+        for &x in columns {
+            label.set_pixel(x, 3, true);
+        }
         label
     }
 
     #[rstest]
-    #[case::a_blank_end_becomes_the_margin(10, 86)]
-    #[case::ink_up_to_the_margin(85, 86)]
-    #[case::ink_in_the_margin_is_kept(86, 100)]
-    fn the_margin_replaces_a_blank_end(#[case] ink: u32, #[case] length: u32) {
+    #[case::both_ends_are_blank(&[50], 14, 72)]
+    #[case::ink_just_inside_the_margins(&[14, 85], 14, 72)]
+    #[case::ink_at_the_start_is_kept(&[13], 0, 86)]
+    #[case::ink_at_the_end_is_kept(&[86], 14, 86)]
+    #[case::ink_at_both_ends_is_kept(&[0, 99], 0, 100)]
+    fn the_margins_replace_the_blank_ends(
+        #[case] ink: &[u32],
+        #[case] removed: u32,
+        #[case] length: u32,
+    ) {
         let (sent, options) = framed(DeviceFlags::HOST_CUT_MODE, &label(ink));
 
         assert_eq!((sent.width(), sent.height()), (length, 8));
-        assert!(sent.get_pixel(ink, 3));
+        assert!(ink.iter().all(|x| sent.get_pixel(x - removed, 3)));
         assert_eq!(options.trailing_margin_dots, Some(14));
     }
 
     #[test]
+    fn a_label_shorter_than_two_margins_is_sent_whole() {
+        let (sent, _) = framed(DeviceFlags::HOST_CUT_MODE, &LabelBitmap::new(28, 8));
+
+        assert_eq!(sent.width(), 28);
+    }
+
+    #[test]
     fn a_printer_without_a_settable_margin_gets_the_whole_label() {
-        let (sent, options) = framed(DeviceFlags::NONE, &label(10));
+        let (sent, options) = framed(DeviceFlags::NONE, &label(&[50]));
 
         assert_eq!(sent.width(), 100);
         assert_eq!(options.trailing_margin_dots, None);

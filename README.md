@@ -79,6 +79,10 @@ the tape, with the unprinted band along both edges in grey. A vertical label is
 shown turned, as it comes out of the printer. The tape in the printer must be as
 wide as the label.
 
+On the PT-E560BT, the printer adds 2 mm before and after the dots it receives.
+The blank ends of a label make up for them. A label with an object within 2 mm of
+an end comes out 2 mm longer for that end.
+
 Printing has not been tested on all models. The manual test for the PT-E560BT is
 in [docs/printing-test.md](docs/printing-test.md).
 
