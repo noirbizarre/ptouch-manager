@@ -13,7 +13,7 @@ use ptouch_render::text::TextRenderer;
 
 use super::store::Store;
 use crate::document::{
-    Color, Content, Document, Fill, Length, Media, Object, ObjectId, Orientation, Shape, ShapeKind,
+    Color, Content, Document, Length, Media, Object, ObjectId, Orientation, ShapeKind,
 };
 use crate::editor::drag::{self, Handle};
 use crate::editor::view::{PADDING, Point, View, Zoom};
@@ -674,6 +674,7 @@ pub(super) fn kind(object: &Object) -> &'static str {
         Content::Text(_) => "Text",
         Content::Image(_) => "Image",
         Content::Line(_) => "Line",
+        Content::Frame(_) => "Frame",
         Content::Shape(shape) => match shape.kind {
             ShapeKind::Rectangle => "Rectangle",
             ShapeKind::Ellipse => "Ellipse",
@@ -688,22 +689,13 @@ fn picture(object: &Object, tape: Color, renderer: &mut TextRenderer) -> Option<
     let (width, height) = (object.frame.width, object.frame.height);
     let longest = width.max(height).mm();
     let dpi = SCREEN_DPI.min(MAX_DOTS * 25.4 / longest).max(1.0) as u16;
-    let mut render = |content| Document::render_content(content, width, height, dpi, renderer).ok();
-    let bitmap = render(&object.content)?;
-    let hidden = match object.content {
-        // The same shape filled with black covers what the white one hides.
-        Content::Shape(shape) if shape.fill == Fill::White => {
-            Some(render(&Content::Shape(Shape {
-                fill: Fill::Black,
-                ..shape
-            }))?)
-        }
-        _ => None,
-    };
+    let bitmap = Document::render_content(&object.content, width, height, dpi, renderer).ok()?;
+    let hidden = Document::hidden_area(&object.content, width, height, dpi);
     Some(texture(&bitmap, hidden.as_ref().map(|area| (area, tape))))
 }
 
-fn texture(bitmap: &LabelBitmap, hidden: Option<(&LabelBitmap, Color)>) -> gdk::Texture {
+/// The dots of `bitmap`, black on nothing, over `hidden` in its colour.
+pub(super) fn texture(bitmap: &LabelBitmap, hidden: Option<(&LabelBitmap, Color)>) -> gdk::Texture {
     let (width, height) = (bitmap.width(), bitmap.height());
     let mut pixels = vec![0; width as usize * height as usize * 4];
     for y in 0..height {
@@ -841,6 +833,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::document::{Fill, Shape};
     use crate::document::{Image, Rect};
 
     fn mm(value: f64) -> Length {

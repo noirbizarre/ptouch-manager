@@ -366,8 +366,9 @@ fn add_editor_actions(window: &adw::ApplicationWindow, editing: &Store<Editing>,
     ));
     let mut actions = vec![add_text];
     type Add = fn(&mut Editing);
-    let shapes: [(&str, Add); 4] = [
+    let shapes: [(&str, Add); 5] = [
         ("add-line", Editing::add_line),
+        ("add-frame", Editing::add_frame),
         ("add-rectangle", |editing| {
             editing.add_shape(ShapeKind::Rectangle)
         }),
@@ -1273,6 +1274,7 @@ mod tests {
             "add-rectangle",
             "add-ellipse",
             "add-triangle",
+            "add-frame",
             "zoom-in",
             "zoom-out",
             "zoom-fit",
@@ -1358,6 +1360,7 @@ mod tests {
     #[case::rectangle("add-rectangle", "Rectangle")]
     #[case::ellipse("add-ellipse", "Ellipse")]
     #[case::triangle("add-triangle", "Triangle")]
+    #[case::frame("add-frame", "Frame")]
     fn each_shape_can_be_added_from_its_command(
         #[case] action: &'static str,
         #[case] name: &'static str,
@@ -1410,6 +1413,45 @@ mod tests {
         // Zero would leave nothing to see: the line stays at its thinnest.
         inspector.stroke.thickness.set_value(0.0);
         assert!((inspector.stroke.thickness.value() - 0.1).abs() < 1e-9);
+    }
+
+    #[gtk::test]
+    fn the_frame_settings_change_the_frame() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-frame");
+        let fields = &open.0.inspector.frame;
+        assert!(fields.group.is_visible() && !open.0.inspector.stroke.group.is_visible());
+        assert!(fields.follow.is_active());
+        assert!(!fields.corner.is_visible(), "a simple frame has no corners");
+
+        fields.style.set_selected(3);
+        assert!(fields.corner.is_visible());
+        fields.thickness.set_value(1.0);
+        fields.corner.set_value(3.0);
+        fields.background.set_selected(1);
+        fields.follow.set_active(false);
+
+        let Content::Frame(frame) = content(&open) else {
+            panic!("a frame");
+        };
+        assert_eq!(frame.style, crate::document::FrameKind::Rounded);
+        assert_eq!(
+            (frame.thickness, frame.corner),
+            (Length::from_mm(1.0), Length::from_mm(3.0))
+        );
+        assert!(frame.white && !frame.follow);
+    }
+
+    #[gtk::test]
+    fn moving_a_frame_is_shown_in_its_settings() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-frame");
+
+        open.0.inspector.geometry.x.set_value(5.0);
+
+        assert!(!open.0.inspector.frame.follow.is_active());
     }
 
     #[gtk::test]

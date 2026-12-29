@@ -1,4 +1,4 @@
-//! What a label holds: positioned texts, images, lines and shapes.
+//! What a label holds: positioned texts, images, lines, shapes and frames.
 
 use std::sync::Arc;
 
@@ -170,7 +170,72 @@ pub(crate) struct Shape {
     pub(crate) fill: Fill,
 }
 
-/// Barcodes, tables and frames become new variants.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FrameKind {
+    #[default]
+    Simple,
+    Double,
+    ThickThin,
+    Rounded,
+    Chamfered,
+    Notched,
+    Brackets,
+    Stitched,
+    CornerStars,
+    CornerDiamonds,
+    CornerScrolls,
+    PearlBorder,
+    Scalloped,
+    Badge,
+}
+
+impl FrameKind {
+    /// In the order they are offered.
+    pub(crate) const ALL: [Self; 14] = [
+        Self::Simple,
+        Self::Double,
+        Self::ThickThin,
+        Self::Rounded,
+        Self::Chamfered,
+        Self::Notched,
+        Self::Brackets,
+        Self::Stitched,
+        Self::CornerStars,
+        Self::CornerDiamonds,
+        Self::CornerScrolls,
+        Self::PearlBorder,
+        Self::Scalloped,
+        Self::Badge,
+    ];
+
+    /// Whether the size of the corners changes what the style looks like.
+    pub(crate) fn has_corners(self) -> bool {
+        !matches!(
+            self,
+            Self::Simple | Self::Double | Self::ThickThin | Self::Stitched | Self::PearlBorder
+        )
+    }
+}
+
+/// A decorative border filling its frame. Its thickness and corners keep their
+/// size when the frame changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Frame {
+    #[serde(default)]
+    pub(crate) style: FrameKind,
+    pub(crate) thickness: Length,
+    /// The radius of the corners, or the size of their ornament.
+    pub(crate) corner: Length,
+    /// Hide what is behind the frame and its inside, without printing.
+    #[serde(default)]
+    pub(crate) white: bool,
+    /// Stay around the whole label, inside its margins, as the label changes.
+    #[serde(default)]
+    pub(crate) follow: bool,
+}
+
+/// Barcodes and tables become new variants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Content {
@@ -178,6 +243,7 @@ pub(crate) enum Content {
     Image(Image),
     Line(Line),
     Shape(Shape),
+    Frame(Frame),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

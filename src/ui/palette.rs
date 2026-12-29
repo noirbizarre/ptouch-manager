@@ -1,7 +1,7 @@
 //! The tool palette: the objects that can be added to a label.
 
+use adw::gtk;
 use adw::prelude::*;
-use adw::{gio, gtk};
 
 pub(super) fn build() -> gtk::Box {
     let palette = gtk::Box::builder()
@@ -10,37 +10,114 @@ pub(super) fn build() -> gtk::Box {
         .build();
     palette.append(&tool("insert-text-symbolic", "Add Text", "win.add-text"));
     palette.append(&tool("insert-image-symbolic", "Add Image", "win.add-image"));
-    palette.append(&shapes());
+    for (icon, name, action) in [
+        (Icon::Line, "Add Line", "win.add-line"),
+        (Icon::Rectangle, "Add Rectangle", "win.add-rectangle"),
+        (Icon::Ellipse, "Add Ellipse", "win.add-ellipse"),
+        (Icon::Triangle, "Add Triangle", "win.add-triangle"),
+        (Icon::Frame, "Add Frame", "win.add-frame"),
+    ] {
+        palette.append(&button(&drawn(icon), name, action));
+    }
     palette
 }
 
-/// One button for the lines and shapes, so that the palette stays short.
-fn shapes() -> gtk::MenuButton {
-    let menu = gio::Menu::new();
-    for (label, action) in [
-        ("_Line", "win.add-line"),
-        ("_Rectangle", "win.add-rectangle"),
-        ("_Ellipse", "win.add-ellipse"),
-        ("_Triangle", "win.add-triangle"),
-    ] {
-        menu.append(Some(label), Some(action));
-    }
-    let button = gtk::MenuButton::builder()
-        .icon_name("x-office-drawing-symbolic")
-        .tooltip_text("Add Line or Shape")
-        .menu_model(&menu)
+/// The tools the icon theme has no picture for.
+#[derive(Debug, Clone, Copy)]
+enum Icon {
+    Line,
+    Rectangle,
+    Ellipse,
+    Triangle,
+    Frame,
+}
+
+/// A picture drawn in the colour of the text, so that it follows the theme and
+/// fades with a disabled button, as symbolic icons do.
+fn drawn(icon: Icon) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::builder()
+        .content_width(16)
+        .content_height(16)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
         .build();
-    button.update_property(&[gtk::accessible::Property::Label("Add Line or Shape")]);
-    button
+    area.set_draw_func(move |area, context, _, _| {
+        let color = area.color();
+        context.set_source_rgba(
+            color.red().into(),
+            color.green().into(),
+            color.blue().into(),
+            color.alpha().into(),
+        );
+        context.set_line_width(1.5);
+        match icon {
+            Icon::Line => {
+                context.move_to(2.0, 14.0);
+                context.line_to(14.0, 2.0);
+            }
+            Icon::Rectangle => context.rectangle(1.75, 3.75, 12.5, 8.5),
+            Icon::Ellipse => context.arc(8.0, 8.0, 6.25, 0.0, std::f64::consts::TAU),
+            Icon::Triangle => {
+                context.move_to(8.0, 2.0);
+                context.line_to(14.5, 13.25);
+                context.line_to(1.5, 13.25);
+                context.close_path();
+            }
+            // Two lines, to tell it from a rectangle.
+            Icon::Frame => {
+                context.rectangle(0.75, 2.75, 14.5, 10.5);
+                context.rectangle(3.75, 5.75, 8.5, 4.5);
+            }
+        }
+        // Fails only for a broken surface, which GTK reports itself.
+        let _ = context.stroke();
+    });
+    area
 }
 
 fn tool(icon: &str, name: &str, action: &str) -> gtk::Button {
+    button(&gtk::Image::from_icon_name(icon), name, action)
+}
+
+fn button(icon: &impl IsA<gtk::Widget>, name: &str, action: &str) -> gtk::Button {
     let button = gtk::Button::builder()
-        .icon_name(icon)
+        .child(icon)
         .tooltip_text(name)
         .action_name(action)
         .build();
-    // An icon alone gives a screen reader nothing to announce.
+    // An icon alone gives a screen reader nothing to announce, and a child of
+    // its own loses the look of an icon button.
+    button.add_css_class("image-button");
     button.update_property(&[gtk::accessible::Property::Label(name)]);
     button
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gtk::test]
+    fn each_tool_has_a_button_of_its_own() {
+        let palette = build();
+        let mut actions = Vec::new();
+        let mut child = palette.first_child();
+        while let Some(widget) = child {
+            let button = widget.downcast_ref::<gtk::Button>().expect("a button");
+            actions.push(button.action_name().expect("an action").to_string());
+            child = widget.next_sibling();
+        }
+
+        assert_eq!(
+            actions,
+            [
+                "win.add-text",
+                "win.add-image",
+                "win.add-line",
+                "win.add-rectangle",
+                "win.add-ellipse",
+                "win.add-triangle",
+                "win.add-frame",
+            ]
+        );
+    }
 }

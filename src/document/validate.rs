@@ -8,6 +8,10 @@ use super::{
     Content, Document, Fill, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect,
 };
 
+/// The sizes `ptouch-render` accepts for a frame, in micrometres.
+const FRAME_THICKNESS: std::ops::RangeInclusive<i64> = 50..=20_000;
+const FRAME_CORNERS: std::ops::RangeInclusive<i64> = 500..=50_000;
+
 /// The font sizes `ptouch-render` accepts, in points.
 const FONT_SIZES: std::ops::RangeInclusive<f64> = 0.1..=512.0;
 
@@ -76,6 +80,13 @@ pub(crate) enum Issue {
     )]
     InvisibleShape { id: ObjectId },
 
+    #[error("the thickness or the corners of object {} are out of range", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::frame_size),
+        help("Use a thickness from 0.05 to 20 mm and corners from 0.5 to 50 mm.")
+    )]
+    FrameSize { id: ObjectId },
+
     #[error("object {} has no image", id.0)]
     #[diagnostic(
         code(ptouch_manager::document::empty_image),
@@ -94,6 +105,7 @@ impl Issue {
             | Self::Unprintable { id, .. }
             | Self::FontSize { id }
             | Self::InvisibleShape { id }
+            | Self::FrameSize { id }
             | Self::EmptyImage { id } => Some(*id),
             Self::LabelSize { .. } | Self::Margins | Self::TapeWidth { .. } => None,
         }
@@ -108,6 +120,7 @@ impl Issue {
                 | Self::ObjectGeometry { .. }
                 | Self::FontSize { .. }
                 | Self::InvisibleShape { .. }
+                | Self::FrameSize { .. }
                 | Self::EmptyImage { .. }
         )
     }
@@ -134,12 +147,7 @@ impl Document {
         let (width, height) = self.size();
         let label = Rect::new(Length::ZERO, Length::ZERO, width, height);
         let margins = &self.margins;
-        let content = Rect::new(
-            margins.left,
-            margins.top,
-            width - margins.left - margins.right,
-            height - margins.top - margins.bottom,
-        );
+        let content = self.content_area();
         let negative = [margins.top, margins.right, margins.bottom, margins.left]
             .iter()
             .any(|margin| *margin < Length::ZERO);
@@ -177,7 +185,7 @@ impl Document {
                 }
             }
             // A line is all frame, which is checked below.
-            Content::Line(_) | Content::Shape(_) => {}
+            Content::Line(_) | Content::Shape(_) | Content::Frame(_) => {}
         }
 
         if let Content::Shape(shape) = &object.content
@@ -186,6 +194,13 @@ impl Document {
                 || (shape.outline == Length::ZERO && shape.fill == Fill::None))
         {
             issues.push(Issue::InvisibleShape { id });
+        }
+
+        if let Content::Frame(style) = &object.content
+            && !(FRAME_THICKNESS.contains(&style.thickness.um())
+                && FRAME_CORNERS.contains(&style.corner.um()))
+        {
+            issues.push(Issue::FrameSize { id });
         }
 
         let frame = object.frame;
@@ -402,5 +417,33 @@ mod tests {
         let issues = document.validate(None);
 
         assert_eq!(issues.contains(&Issue::InvisibleShape { id }), refused);
+    }
+
+    #[rstest::rstest]
+    #[case::usual(0.5, 2.0, false)]
+    #[case::too_thin(0.01, 2.0, true)]
+    #[case::too_thick(21.0, 2.0, true)]
+    #[case::corners_too_small(0.5, 0.1, true)]
+    fn a_frame_keeps_to_what_can_be_drawn(
+        #[case] thickness: f64,
+        #[case] corner: f64,
+        #[case] refused: bool,
+    ) {
+        let mm = Length::from_mm;
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        let id = document.add(
+            Rect::new(mm(5.0), mm(2.0), mm(20.0), mm(8.0)),
+            Content::Frame(crate::document::Frame {
+                style: crate::document::FrameKind::Simple,
+                thickness: mm(thickness),
+                corner: mm(corner),
+                white: false,
+                follow: false,
+            }),
+        );
+
+        let issues = document.validate(None);
+
+        assert_eq!(issues.contains(&Issue::FrameSize { id }), refused);
     }
 }

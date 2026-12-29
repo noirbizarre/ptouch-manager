@@ -39,7 +39,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         move |editor| {
             let image = editor.selected().and_then(|object| match &object.content {
                 Content::Image(image) => Some(image),
-                Content::Text(_) | Content::Line(_) | Content::Shape(_) => None,
+                _ => None,
             });
             group.set_visible(image.is_some());
             if let Some(image) = image {

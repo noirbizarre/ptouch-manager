@@ -1,9 +1,9 @@
 //! The commands on objects. Each can be undone.
 
-use super::{Editor, drag, kept_on};
+use super::{Editor, drag, follow, kept_on};
 use crate::document::{
-    Content, Document, Fill, Image, Length, Line, Loaded, Object, ObjectId, Pattern, Rect,
-    Rotation, Shape, ShapeKind, Text,
+    Content, Document, Fill, Frame, FrameKind, Image, Length, Line, Loaded, Object, ObjectId,
+    Pattern, Rect, Rotation, Shape, ShapeKind, Text,
 };
 
 /// The box of a new text, when the label has the room.
@@ -50,6 +50,8 @@ impl TextField {
 /// The length of a new line and the side of a new shape, when there is room.
 const NEW_LINE_LENGTH: Length = Length::from_um(20_000);
 const NEW_SHAPE_SIDE: Length = Length::from_um(8_000);
+/// The corners of a new frame.
+const NEW_CORNER: Length = Length::from_um(2_000);
 /// Thick enough to print as more than a row or two of dots at 180 dpi.
 const NEW_STROKE: Length = Length::from_um(500);
 /// The thinnest line: below, it would round to nothing.
@@ -92,16 +94,26 @@ impl StrokeField {
     }
 }
 
-/// The area inside the margins.
-fn room(document: &Document) -> Rect {
-    let (width, height) = document.size();
-    let margins = document.margins;
-    Rect::new(
-        margins.left,
-        margins.top,
-        width - margins.left - margins.right,
-        height - margins.top - margins.bottom,
-    )
+/// A setting of a frame, with its new value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameField {
+    Style(FrameKind),
+    Thickness(Length),
+    Corner(Length),
+    White(bool),
+    Follow(bool),
+}
+
+impl FrameField {
+    fn apply(self, frame: &mut Frame) {
+        match self {
+            Self::Style(value) => frame.style = value,
+            Self::Thickness(value) => frame.thickness = value,
+            Self::Corner(value) => frame.corner = value,
+            Self::White(value) => frame.white = value,
+            Self::Follow(value) => frame.follow = value,
+        }
+    }
 }
 
 /// A box of `width` by `height` in the middle of `room`.
@@ -129,7 +141,7 @@ pub(super) fn fitted(proportions: f64, width: Length, height: Length) -> (Length
 /// Put an object in front and return its id, moved aside if it would hide one.
 /// It moves down only while that keeps it inside the margins.
 fn place(document: &mut Document, mut frame: Rect, content: Content) -> ObjectId {
-    let bottom = room(document).bottom();
+    let bottom = document.content_area().bottom();
     while document
         .objects()
         .iter()
@@ -148,7 +160,7 @@ impl Editor {
     pub(crate) fn add_text(&mut self) {
         let mut added = None;
         self.change(None, |document| {
-            let room = room(document);
+            let room = document.content_area();
             let width = NEW_TEXT_WIDTH.min(room.width).max(CASCADE);
             // On a vertical label the room is tall: a line of text is not.
             let height = room.height.min(width).max(CASCADE);
@@ -183,10 +195,41 @@ impl Editor {
         });
     }
 
+    /// Add a frame around the label, behind what it holds, and select it.
+    pub(crate) fn add_frame(&mut self) {
+        let frame = Frame {
+            style: FrameKind::Simple,
+            thickness: NEW_STROKE,
+            corner: NEW_CORNER,
+            white: false,
+            follow: true,
+        };
+        let mut added = None;
+        self.change(None, |document| {
+            let id = document.add(document.content_area(), Content::Frame(frame));
+            document.send_to_back(id);
+            added = Some(id);
+        });
+        self.select(added.or(self.selected));
+    }
+
+    pub(crate) fn set_frame(&mut self, field: FrameField) {
+        let group = match field {
+            FrameField::Thickness(_) => Some((self.selected, "frame thickness")),
+            FrameField::Corner(_) => Some((self.selected, "corner")),
+            FrameField::Style(_) | FrameField::White(_) | FrameField::Follow(_) => None,
+        };
+        self.change_selected(group, |object| {
+            if let Content::Frame(frame) = &mut object.content {
+                field.apply(frame);
+            }
+        });
+    }
+
     fn add(&mut self, content: Content, size: impl FnOnce(Rect) -> (Length, Length)) {
         let mut added = None;
         self.change(None, |document| {
-            let room = room(document);
+            let room = document.content_area();
             let (width, height) = size(room);
             added = Some(place(document, centred(room, width, height), content));
         });
@@ -205,7 +248,7 @@ impl Editor {
     pub(crate) fn add_image(&mut self, loaded: Loaded) {
         let mut added = None;
         self.change(None, |document| {
-            let room = room(document);
+            let room = document.content_area();
             let (width, height) = fitted(loaded.proportions, room.width, room.height);
             let frame = centred(room, width, height);
             added = Some(place(document, frame, Content::Image(loaded.image)));
@@ -219,7 +262,7 @@ impl Editor {
             return;
         };
         self.change(None, |document| {
-            let room = room(document);
+            let room = document.content_area();
             let Some(object) = document.object_mut(id) else {
                 return;
             };
@@ -258,6 +301,8 @@ impl Editor {
             let id = place(document, original.frame, original.content);
             if let Some(copy) = document.object_mut(id) {
                 copy.rotation = original.rotation;
+                // Following, it would cover the original.
+                follow(copy, false);
             }
             added = Some(id);
         });
@@ -356,7 +401,12 @@ impl Editor {
         let Some(id) = self.selected else { return };
         self.change(group, |document| {
             if let Some(object) = document.object_mut(id) {
+                let before = (object.frame, object.rotation);
                 change(object);
+                // Placed by hand, a frame stays where it was put.
+                if (object.frame, object.rotation) != before {
+                    follow(object, false);
+                }
             }
         });
     }

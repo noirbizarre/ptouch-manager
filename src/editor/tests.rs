@@ -1,5 +1,7 @@
 use super::*;
-use crate::document::{Fill, Image, Loaded, Media, Orientation, Rotation, ShapeKind, Text};
+use crate::document::{
+    Fill, Frame, FrameKind, Image, Loaded, Media, Orientation, Rotation, ShapeKind, Text,
+};
 
 fn mm(value: f64) -> Length {
     Length::from_mm(value)
@@ -665,4 +667,122 @@ fn the_ends_of_a_line_go_anywhere() {
     let end = view().to_screen(line.right(), line.y + line.height.half());
 
     assert_eq!(editor.hover(view(), end), Hover::End);
+}
+
+fn border(editor: &Editor) -> Frame {
+    match editor.selected().expect("selected").content {
+        Content::Frame(frame) => frame,
+        _ => panic!("a frame"),
+    }
+}
+
+fn area(editor: &Editor) -> Rect {
+    editor.document().expect("open").content_area()
+}
+
+#[test]
+fn a_new_frame_surrounds_the_label_behind_what_it_holds() {
+    let mut editor = editor();
+    editor.add_text();
+
+    editor.add_frame();
+
+    assert_eq!(frame(&editor), area(&editor));
+    assert!(border(&editor).follow);
+    let document = editor.document().expect("open");
+    assert_eq!(
+        document.objects()[0].id(),
+        editor.selected().expect("it").id()
+    );
+    assert_eq!(document.validate(None), []);
+}
+
+#[test]
+fn a_following_frame_changes_with_the_label() {
+    let mut editor = editor();
+    editor.add_frame();
+
+    editor.set_length(mm(80.0));
+    assert_eq!(frame(&editor), area(&editor));
+    editor.set_margin(Side::Left, mm(5.0));
+    assert_eq!(frame(&editor), area(&editor));
+    editor.set_orientation(Orientation::Vertical);
+    assert_eq!(frame(&editor), area(&editor));
+
+    editor.undo();
+    editor.undo();
+    editor.undo();
+    assert_eq!(frame(&editor), area(&editor));
+    assert_eq!(frame(&editor).width, mm(46.0));
+}
+
+#[rstest::rstest]
+#[case::moved(|editor: &mut Editor| editor.nudge(mm(1.0), Length::ZERO))]
+#[case::resized(|editor: &mut Editor| editor.set_width(mm(20.0)))]
+#[case::turned(|editor: &mut Editor| editor.set_rotation(10))]
+fn a_frame_placed_by_hand_stops_following(#[case] place: fn(&mut Editor)) {
+    let mut editor = editor();
+    editor.add_frame();
+
+    place(&mut editor);
+    let placed = frame(&editor);
+    editor.set_length(mm(80.0));
+
+    assert!(!border(&editor).follow);
+    assert_eq!(frame(&editor), placed);
+
+    editor.set_frame(FrameField::Follow(true));
+    assert_eq!(frame(&editor), area(&editor));
+}
+
+#[test]
+fn dragging_a_frame_stops_it_following_and_undo_brings_it_back() {
+    let mut editor = editor();
+    editor.add_frame();
+    let start = frame(&editor);
+    let corner = view().to_screen(start.right(), start.bottom());
+
+    editor.press(view(), corner);
+    editor.drag(view(), -50.0, 0.0, false);
+    editor.release();
+
+    assert!(!border(&editor).follow);
+    editor.undo();
+    assert!(border(&editor).follow);
+    assert_eq!(frame(&editor), start);
+}
+
+#[test]
+fn a_copy_of_a_frame_does_not_follow_the_label() {
+    let mut editor = editor();
+    editor.add_frame();
+    let original = frame(&editor);
+
+    editor.duplicate();
+
+    assert!(!border(&editor).follow);
+    assert_ne!(frame(&editor), original);
+}
+
+#[test]
+fn the_settings_of_a_frame_change_it() {
+    let mut editor = editor();
+    editor.add_frame();
+
+    editor.set_frame(FrameField::Style(FrameKind::Badge));
+    editor.set_frame(FrameField::Thickness(mm(1.0)));
+    editor.set_frame(FrameField::Corner(mm(3.0)));
+    editor.set_frame(FrameField::White(true));
+
+    let changed = border(&editor);
+    assert_eq!(
+        (
+            changed.style,
+            changed.thickness,
+            changed.corner,
+            changed.white
+        ),
+        (FrameKind::Badge, mm(1.0), mm(3.0), true)
+    );
+    assert!(changed.follow);
 }

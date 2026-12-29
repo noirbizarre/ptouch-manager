@@ -196,7 +196,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         move |editor| {
             let text = editor.selected().and_then(|object| match &object.content {
                 Content::Text(text) => Some(text),
-                Content::Image(_) | Content::Line(_) | Content::Shape(_) => None,
+                _ => None,
             });
             group.set_visible(text.is_some());
             let Some(text) = text else { return };
