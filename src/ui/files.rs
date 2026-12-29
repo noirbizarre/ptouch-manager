@@ -171,12 +171,7 @@ impl Files {
             let Some(window) = files.window.upgrade() else {
                 return;
             };
-            let dialog = gtk::FileDialog::builder()
-                .title("Open Label")
-                .modal(true)
-                .filters(&filters())
-                .build();
-            dialog.open(Some(&window), None::<&gio::Cancellable>, move |chosen| {
+            open_dialog().open(Some(&window), None::<&gio::Cancellable>, move |chosen| {
                 files.opened(chosen);
             });
         });
@@ -233,21 +228,7 @@ impl Files {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let editor = self.editing.snapshot();
-        let dialog = gtk::FileDialog::builder()
-            .title("Save Label")
-            .modal(true)
-            .filters(&filters())
-            .build();
-        match editor.file() {
-            Some(path) => {
-                dialog.set_initial_name(Some(&file_name(path)));
-                if let Some(folder) = path.parent() {
-                    dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
-                }
-            }
-            None => dialog.set_initial_name(Some(&format!("label.{EXTENSION}"))),
-        }
+        let dialog = save_dialog(self.editing.snapshot().file());
         let files = Rc::clone(self);
         dialog.save(Some(&window), None::<&gio::Cancellable>, move |chosen| {
             files.named(chosen, then);
@@ -358,6 +339,33 @@ fn crashed(path: &Path) -> FileError {
     }
 }
 
+fn open_dialog() -> gtk::FileDialog {
+    gtk::FileDialog::builder()
+        .title("Open Label")
+        .modal(true)
+        .filters(&filters())
+        .build()
+}
+
+/// Propose the file the label is in, so that a copy starts from it.
+fn save_dialog(file: Option<&Path>) -> gtk::FileDialog {
+    let dialog = gtk::FileDialog::builder()
+        .title("Save Label")
+        .modal(true)
+        .filters(&filters())
+        .build();
+    match file {
+        Some(path) => {
+            dialog.set_initial_name(Some(&file_name(path)));
+            if let Some(folder) = path.parent() {
+                dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+            }
+        }
+        None => dialog.set_initial_name(Some(&format!("label.{EXTENSION}"))),
+    }
+    dialog
+}
+
 /// Label files first, then everything, for a file that was renamed.
 fn filters() -> gio::ListStore {
     let labels = gtk::FileFilter::new();
@@ -385,6 +393,35 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[gtk::test]
+    fn saving_under_another_name_starts_from_the_current_file() {
+        let new = save_dialog(None);
+        assert_eq!(new.initial_name().as_deref(), Some("label.ptlabel"));
+
+        let dialog = save_dialog(Some(Path::new("/srv/labels/port.ptlabel")));
+        assert_eq!(dialog.initial_name().as_deref(), Some("port.ptlabel"));
+        let folder = dialog.initial_folder().and_then(|folder| folder.path());
+        assert_eq!(folder, Some(PathBuf::from("/srv/labels")));
+    }
+
+    #[gtk::test]
+    fn labels_are_offered_first_and_other_files_stay_reachable() {
+        let filters = open_dialog().filters().expect("filters");
+        let names: Vec<_> = (0..filters.n_items())
+            .filter_map(|index| filters.item(index).and_downcast::<gtk::FileFilter>())
+            .filter_map(|filter| filter.name())
+            .collect();
+
+        assert_eq!(names, ["Labels", "All Files"]);
+    }
+
+    #[test]
+    fn a_write_that_stops_is_a_failure_to_save() {
+        let error = crashed(Path::new("/srv/port.ptlabel"));
+
+        assert!(error.to_string().starts_with("cannot save port.ptlabel"));
+    }
 
     #[rstest]
     #[case::none_is_added("/a/port", "/a/port.ptlabel")]
