@@ -59,27 +59,55 @@ impl Controller {
         self.run(query);
     }
 
-    /// Print on the selected printer, then give the result to `done`. `false`
-    /// when that printer is not ready: nothing is sent and `done` not called.
-    pub(super) fn print(&self, job: Job, done: impl FnOnce(Result<(), Problem>) + 'static) -> bool {
-        let Some(query) = self.store.update(Printers::print) else {
+    /// Print on the selected printer, then give the result and the number of
+    /// copies confirmed to `done`. `false` when that printer is not ready:
+    /// nothing is sent and `done` not called.
+    pub(super) fn print(
+        &self,
+        job: Job,
+        done: impl FnOnce(Result<(), Problem>, u8) + 'static,
+    ) -> bool {
+        let copies = job.copies;
+        let Some(query) = self.store.update(|printers| printers.print(copies)) else {
             return false;
         };
         let backend = Arc::clone(&self.backend);
         let controller = self.clone();
         glib::spawn_future_local(async move {
             let link = query.link.clone();
-            let result = gio::spawn_blocking(move || backend.print(&link, &job))
-                .await
-                .unwrap_or_else(|_| Err(crashed()));
+            let (sending, copies_sent) = async_channel::unbounded();
+            let task = gio::spawn_blocking(move || {
+                backend.print(&link, &job, &|copy| {
+                    // Fails only once the application is closing.
+                    let _ = sending.try_send(copy);
+                })
+            });
+            let mut last = 0;
+            // Ends when the job does, which drops the sender.
+            while let Ok(copy) = copies_sent.recv().await {
+                last = copy;
+                controller
+                    .store
+                    .update(|printers| printers.sending(&query, copy));
+            }
+            let result = task.await.unwrap_or_else(|_| Err(crashed()));
+            let confirmed = if result.is_ok() {
+                copies
+            } else {
+                // The copy under way when it failed is not confirmed.
+                last.saturating_sub(1)
+            };
             controller
                 .store
                 .update(|printers| printers.printed(&query, &result));
             // A refused tape is read again.
-            if matches!(result, Err(Problem::NoTape | Problem::WrongTape { .. })) {
+            if matches!(
+                result,
+                Err(Problem::NoTape | Problem::WrongTape { .. } | Problem::TapeSettings)
+            ) {
                 controller.refresh();
             }
-            done(result);
+            done(result, confirmed);
         });
         true
     }

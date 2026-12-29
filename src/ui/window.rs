@@ -186,6 +186,7 @@ fn add_print_action(
             #[weak]
             spinner,
             move |job| {
+                let copies = job.copies;
                 let done = glib::clone!(
                     #[strong]
                     printing,
@@ -199,18 +200,24 @@ fn add_print_action(
                     toasts,
                     #[weak]
                     spinner,
-                    move |result: Result<(), Problem>| {
+                    move |result: Result<(), Problem>, confirmed: u8| {
                         printing.set(false);
                         action.set_enabled(true);
                         spinner.set_spinning(false);
                         spinner.set_visible(false);
                         match result {
                             Ok(()) if close_after.get() => window.close(),
-                            Ok(()) => toasts.add_toast(adw::Toast::new("Label printed")),
+                            Ok(()) if copies == 1 => {
+                                toasts.add_toast(adw::Toast::new("Label printed"));
+                            }
+                            Ok(()) => {
+                                let title = format!("{copies} labels printed");
+                                toasts.add_toast(adw::Toast::new(&title));
+                            }
                             Err(problem) => {
                                 // The failure is read before the window closes.
                                 close_after.set(false);
-                                report(&window, &problem);
+                                report(&window, &problem, confirmed, copies);
                             }
                         }
                     }
@@ -266,12 +273,19 @@ fn add_print_action(
 }
 
 /// A failure stays on screen until it is read.
-fn report(window: &adw::ApplicationWindow, problem: &Problem) {
+fn report(window: &adw::ApplicationWindow, problem: &Problem, confirmed: u8, copies: u8) {
     let heading = match problem {
         Problem::Unconfirmed => "Check the Printer",
         _ => "Printing Failed",
     };
-    let dialog = adw::AlertDialog::new(Some(heading), Some(&problem.advice()));
+    // So that the user knows how many are left to print.
+    let printed = if confirmed > 0 {
+        format!("{confirmed} of {copies} copies were printed. ")
+    } else {
+        String::new()
+    };
+    let body = format!("{printed}{}", problem.advice());
+    let dialog = adw::AlertDialog::new(Some(heading), Some(&body));
     dialog.add_response("close", "_Close");
     dialog.present(Some(window));
 }
@@ -740,7 +754,7 @@ mod tests {
 
     use super::*;
     use crate::document::{Align, FontSize, Orientation, Rect, Text};
-    use crate::printer::{Details, Problem, Tape};
+    use crate::printer::{Abilities, Cut, Details, Problem, Support, Tape};
     use crate::ui::test_support::{FakePrinters, application, found, wait_until};
 
     /// A presented window, destroyed when the test ends, even on a failure:
@@ -841,6 +855,7 @@ mod tests {
                 printable_dots: 76,
                 dpi: 180,
             }),
+            ..Details::default()
         }));
         let open = Open::with(1000, 640, printers);
         open.shows("PT-E560BT · Ready");
@@ -871,6 +886,7 @@ mod tests {
                 printable_dots: Media::tze(tape_mm).expect("a tape").printable_dots,
                 dpi: 180,
             }),
+            ..Details::default()
         }));
         let open = Open::with(1000, 640, printers.clone());
         open.shows("PT-E560BT · Ready");
@@ -914,6 +930,163 @@ mod tests {
             .expect("renders");
         let job = &printers.printed()[0];
         assert_eq!((job.tape_mm, &job.label), (12, &expected));
+    }
+
+    /// A printer that can do everything, as a PT-E560BT with laminated tape.
+    fn able(printers: &FakePrinters) -> Abilities {
+        let abilities = Abilities {
+            half_cut: Support::Available,
+            no_cut: true,
+            high_resolution: Support::Available,
+        };
+        printers.reply(Ok(Details {
+            tape: Some(Tape {
+                width_mm: 12,
+                kind: "Laminated".into(),
+                printable_dots: 76,
+                dpi: 180,
+            }),
+            abilities,
+        }));
+        abilities
+    }
+
+    /// Open the preview of [`printable`] with a printer that can do everything.
+    fn able_preview() -> (Arc<FakePrinters>, Open) {
+        let (printers, open) = printable(12);
+        able(&printers);
+        open.activate("print");
+        let settings = &open.0.preview.settings;
+        wait_until("the printer is read again", || {
+            settings.quality.is_visible() && can_print(&open)
+        });
+        (printers, open)
+    }
+
+    #[gtk::test]
+    fn the_settings_are_sent_with_the_job() {
+        let (printers, open) = able_preview();
+        let settings = &open.0.preview.settings;
+
+        settings.copies.set_value(3.0);
+        settings.cut.set_selected(1);
+        open.0.preview.print.emit_clicked();
+
+        wait_until("the job is done", || printers.printed().len() == 1);
+        let job = &printers.printed()[0];
+        assert_eq!((job.copies, job.cut), (3, Cut::Full));
+        assert!(!job.high_resolution);
+    }
+
+    #[gtk::test]
+    fn copies_start_again_at_one_and_the_other_choices_are_kept() {
+        let (printers, open) = able_preview();
+        let settings = &open.0.preview.settings;
+        settings.copies.set_value(3.0);
+        settings.cut.set_selected(2);
+        open.0.preview.dialog.force_close();
+
+        open.activate("print");
+
+        wait_until("the label is drawn", || can_print(&open));
+        open.0.preview.print.emit_clicked();
+        wait_until("the job is done", || printers.printed().len() == 1);
+        let job = &printers.printed()[0];
+        assert_eq!((job.copies, job.cut), (1, Cut::Strip));
+    }
+
+    #[gtk::test]
+    fn high_resolution_and_mirroring_change_the_dots_shown_and_sent() {
+        let (printers, open) = able_preview();
+        let settings = &open.0.preview.settings;
+        let media = Media::tze(12).expect("a tape");
+        let editing = open.0.editing.snapshot();
+        let expected = editing
+            .document()
+            .expect("open")
+            .render_high_resolution(&media, &mut Default::default())
+            .expect("renders")
+            .flip_horizontal();
+
+        settings.quality.set_active(true);
+        settings.mirror.set_active(true);
+        wait_until("the label is drawn again", || can_print(&open));
+        open.0.preview.print.emit_clicked();
+
+        wait_until("the job is done", || printers.printed().len() == 1);
+        let job = &printers.printed()[0];
+        assert!(job.high_resolution);
+        assert_eq!(job.label, expected);
+    }
+
+    #[gtk::test]
+    fn settings_a_printer_cannot_do_are_not_offered() {
+        let (_printers, open) = printable(12);
+
+        open.activate("print");
+
+        wait_until("the label is drawn", || can_print(&open));
+        let settings = &open.0.preview.settings;
+        assert!(!settings.quality.is_visible());
+        // Full cut and strip only.
+        assert_eq!(settings.cut.model().map(|model| model.n_items()), Some(2));
+    }
+
+    #[gtk::test]
+    fn a_setting_the_tape_refuses_says_why() {
+        let (printers, open) = printable(12);
+        printers.reply(Ok(Details {
+            abilities: Abilities {
+                half_cut: Support::Unavailable,
+                no_cut: true,
+                high_resolution: Support::Unavailable,
+            },
+            tape: Some(Tape {
+                width_mm: 12,
+                kind: "Non-laminated".into(),
+                printable_dots: 76,
+                dpi: 180,
+            }),
+        }));
+
+        open.activate("print");
+
+        let settings = &open.0.preview.settings;
+        wait_until("the printer is read again", || {
+            settings.quality.is_visible()
+        });
+        assert!(!settings.quality.is_sensitive());
+        assert_eq!(
+            settings.quality.subtitle().as_deref(),
+            Some("Needs a laminated tape")
+        );
+        assert_eq!(
+            settings.cut.subtitle().as_deref(),
+            Some("This tape cannot be half cut")
+        );
+    }
+
+    #[gtk::test]
+    fn a_job_of_several_copies_shows_its_progress_and_what_was_printed() {
+        let (printers, open) = able_preview();
+        printers.fail_jobs(Problem::Unconfirmed);
+        open.0.window.set_resizable(true);
+        open.0.preview.settings.copies.set_value(3.0);
+        let gate = printers.hold_jobs();
+
+        open.0.preview.print.emit_clicked();
+        open.shows("PT-E560BT · Printing 3 of 3…");
+        drop(gate);
+
+        let alert = || {
+            open.0
+                .window
+                .visible_dialog()
+                .and_downcast::<adw::AlertDialog>()
+        };
+        wait_until("the failure is reported", || alert().is_some());
+        let body = alert().expect("an alert").body();
+        assert!(body.starts_with("2 of 3 copies were printed."), "{body}");
     }
 
     #[gtk::test]
@@ -1384,6 +1557,7 @@ mod tests {
                 printable_dots: 76,
                 dpi: 180,
             }),
+            ..Details::default()
         }));
 
         let open = Open::with(1000, 640, printers);

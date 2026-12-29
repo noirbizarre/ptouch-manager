@@ -45,6 +45,7 @@ src/
 ├── printer/    printers, without GTK
 │   ├── mod.rs        the types and the `Backend` trait
 │   ├── state.rs      which printer is selected and what each one is doing
+│   ├── settings.rs   how a job can be finished
 │   ├── problem.rs    what can go wrong and what the user can do
 │   └── usb.rs        USB enumeration, hotplug, status and printing through `ptouch-core`
 ├── ui/         the GTK4 and libadwaita interface
@@ -53,7 +54,7 @@ src/
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
 │   ├── canvas.rs     draws the label, takes the pointer and the keyboard
-│   ├── print.rs      the preview shown before printing
+│   ├── print/        the preview shown before printing, and the job settings
 │   ├── printers.rs   runs the blocking printer calls off the main loop
 │   ├── store.rs      holds a piece of state and notifies the views
 │   └── inspector/    one file per group of settings

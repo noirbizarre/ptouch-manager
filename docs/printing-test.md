@@ -42,6 +42,22 @@ The printer adds 2 mm at each end of what it receives. Where an object is within
 Set the orientation of the label to **Vertical**, then print again. Check that
 the text reads from top to bottom when the start of the tape is at the top.
 
+## Print settings
+
+Use a short label, 25 mm long, to save tape. Print each line and check it.
+
+- [ ] 3 copies, **Half cut**: three labels of 25 mm that hold together by the
+      backing, cut off after the last. The window counts the copies.
+- [ ] 3 copies, **Full cut**: three separate labels of 25 mm.
+- [ ] 3 copies, **No cut, one strip**: one strip, cut after the last label. Write
+      down the blank tape between two labels.
+- [ ] 1 copy, **Never cut**: the label comes out and is not cut. Cut it off with
+      the button of the printer or with scissors.
+- [ ] 1 copy, **Mirror**: the text reads backwards.
+- [ ] 1 copy, **High Resolution**: the label is 25 mm long, and its text is in the
+      same place as in standard resolution.
+- [ ] 2 copies, **High Resolution** and **Half cut**: two labels of 25 mm.
+
 ## Failures
 
 For each case, no label comes out and the message says what to do.
