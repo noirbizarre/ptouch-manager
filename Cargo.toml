@@ -106,3 +106,4 @@ tempfile = "3"
 insta = { version = "1", features = ["filters"] }
 rstest = "0.29"
 pretty_assertions = "1"
+rxing = { version = "0.9.4", default-features = false, features = ["decoders", "qrcode", "datamatrix", "oned", "encoding_rs"] }

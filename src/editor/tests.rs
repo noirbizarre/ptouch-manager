@@ -1,6 +1,7 @@
 use super::*;
 use crate::document::{
-    Fill, Frame, FrameKind, Image, Loaded, Media, Orientation, Rotation, ShapeKind, Text,
+    Code, Correction, Fill, Frame, FrameKind, Image, Loaded, Media, Orientation, Rotation,
+    ShapeKind, Symbology, Text,
 };
 
 fn mm(value: f64) -> Length {
@@ -785,4 +786,64 @@ fn the_settings_of_a_frame_change_it() {
         (FrameKind::Badge, mm(1.0), mm(3.0), true)
     );
     assert!(changed.follow);
+}
+
+fn code(editor: &Editor) -> Code {
+    match &editor.selected().expect("selected").content {
+        Content::Code(code) => code.clone(),
+        _ => panic!("a code"),
+    }
+}
+
+#[rstest::rstest]
+#[case::squares(Symbology::QrCode)]
+#[case::bars(Symbology::Code128)]
+fn a_new_code_can_be_scanned(#[case] symbology: Symbology) {
+    let mut editor = editor();
+
+    editor.add_code(symbology);
+
+    assert_eq!(code(&editor).symbology, symbology);
+    assert_eq!(editor.document().expect("open").validate(None), []);
+}
+
+#[test]
+fn a_square_code_stays_square() {
+    let mut editor = editor();
+    editor.add_code(Symbology::QrCode);
+
+    editor.set_width(mm(8.0));
+    assert_eq!(frame(&editor).height, mm(8.0));
+    editor.grow(Length::ZERO, mm(1.0));
+    assert_eq!(frame(&editor).width, mm(9.0));
+}
+
+#[test]
+fn changing_the_type_keeps_the_content_and_reshapes_the_box() {
+    let mut editor = editor();
+    editor.add_code(Symbology::QrCode);
+    editor.set_code(CodeField::Data("42".into()));
+    let square = frame(&editor);
+
+    editor.set_code(CodeField::Symbology(Symbology::Code128));
+
+    assert_eq!(code(&editor).data, "42");
+    assert_eq!(frame(&editor).width, mm(30.0));
+    assert_eq!(frame(&editor).height, square.height);
+    editor.set_code(CodeField::Symbology(Symbology::DataMatrix));
+    assert_eq!(frame(&editor), square);
+}
+
+#[test]
+fn typing_the_content_is_one_step() {
+    let mut editor = editor();
+    editor.add_code(Symbology::QrCode);
+
+    editor.set_code(CodeField::Data("a".into()));
+    editor.set_code(CodeField::Data("ab".into()));
+    editor.set_code(CodeField::Correction(Correction::High));
+    editor.undo();
+    editor.undo();
+
+    assert_eq!(code(&editor).data, "P-Touch");
 }

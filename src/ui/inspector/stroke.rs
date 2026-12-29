@@ -77,7 +77,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 Content::Shape(shape) => {
                     Some(("Shape", shape.outline, shape.pattern, Some(shape.fill)))
                 }
-                Content::Text(_) | Content::Image(_) | Content::Frame(_) => None,
+                _ => None,
             });
             group.set_visible(settings.is_some());
             let Some((title, size, dashes, filling)) = settings else {

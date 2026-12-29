@@ -19,9 +19,8 @@ A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
 It detects Brother P-touch printers on USB and shows their status and tape. A new
 label takes the width of the installed tape and is 50 mm long. You can add texts,
-images, lines, shapes and frames, select, move, resize, rotate, duplicate and delete
-them, and change
-the settings of the label. You can save a label to a file and open it again, and
+images, lines, shapes, frames, barcodes and QR codes, select, move, resize, rotate,
+duplicate and delete them, and change the settings of the label. You can save a label to a file and open it again, and
 preview it and print it on a USB printer.
 
 ## Installation
@@ -65,6 +64,20 @@ label stays complete when the file moves to another computer. The title shows a
 dot while the label has changes to save, and you are asked before they are lost.
 A file saved by a newer version is refused: update P-Touch Manager to open it.
 
+## Barcodes and QR codes
+
+A code is a QR Code or a Data Matrix, or a Code 128, Code 39, Code 93, EAN-13,
+EAN-8, UPC-A, ITF or Codabar barcode. Its type and content are in the
+properties, with the text under the bars, the error correction of a QR code, the
+check digit of Code 39 and the bars above and below ITF. A code always has a
+blank background, and a QR Code or a Data Matrix stays square.
+
+A code grows by whole printer dots, so it does not always fill its box. You are
+told when the content does not suit the type, or when the code does not fit in its
+box: printing waits until then. You are warned when a code
+may be too small to be scanned, or is turned by other than a quarter turn. Scan a
+printed label before making many.
+
 ## Label canvas
 
 Click an object to select it, drag it to move it, and drag a handle to resize it.
@@ -75,7 +88,7 @@ reachable.
 
 A frame has 14 styles, and keeps its thickness and corners when resized. A new one
 surrounds the label inside its margins and follows it as the label changes, until
-you move, resize or rotate it. Double-click a text to edit its content, and
+you move, resize or rotate it. Double-click a text or a code to edit its content, and
 right-click an object to duplicate, delete or reorder it. The properties show the
 settings of the selected object, or those of the label when nothing is selected.
 `Ctrl` with the mouse wheel zooms around the pointer. With the canvas focused:
@@ -86,7 +99,7 @@ settings of the selected object, or those of the label when nothing is selected.
 | Arrows | Move the selected object by 1 mm |
 | `Shift` + arrows | Move it by 0.1 mm |
 | `Alt` + arrows | Resize it by 1 mm |
-| `Enter` | Edit the content of the selected text |
+| `Enter` | Edit the content of the selected text or code |
 | `Menu`, `Shift+F10` | Open the menu of the selected object |
 | `Escape` | Deselect |
 

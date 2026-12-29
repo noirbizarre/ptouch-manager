@@ -11,6 +11,7 @@ use gtk::{graphene, gsk};
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::text::TextRenderer;
 
+use super::inspector;
 use super::store::Store;
 use crate::document::{
     Color, Content, Document, Length, Media, Object, ObjectId, Orientation, ShapeKind,
@@ -446,7 +447,7 @@ impl Canvas {
             gdk::Key::Return | gdk::Key::KP_Enter => {
                 let text = matches!(
                     self.editor().snapshot().selected().map(|o| &o.content),
-                    Some(Content::Text(_))
+                    Some(Content::Text(_) | Content::Code(_))
                 );
                 if text {
                     self.edit_text();
@@ -539,6 +540,7 @@ impl Canvas {
             let texture = picture(
                 object,
                 document.background,
+                Media::for_width(document.width).map_or(PRINT_DPI, |media| media.dpi),
                 renderer.get_or_insert_with(TextRenderer::new),
             );
             drawn.insert(
@@ -675,6 +677,7 @@ pub(super) fn kind(object: &Object) -> &'static str {
         Content::Image(_) => "Image",
         Content::Line(_) => "Line",
         Content::Frame(_) => "Frame",
+        Content::Code(ref code) => inspector::code::name(code.symbology),
         Content::Shape(shape) => match shape.kind {
             ShapeKind::Rectangle => "Rectangle",
             ShapeKind::Ellipse => "Ellipse",
@@ -683,12 +686,25 @@ pub(super) fn kind(object: &Object) -> &'static str {
     }
 }
 
+/// The resolution of most printers, for a label of an unknown tape.
+const PRINT_DPI: u16 = 180;
+
 /// The dots of an object, black on nothing, except what a white fill hides: that
 /// shows the colour of the tape.
-fn picture(object: &Object, tape: Color, renderer: &mut TextRenderer) -> Option<gdk::Texture> {
+fn picture(
+    object: &Object,
+    tape: Color,
+    print_dpi: u16,
+    renderer: &mut TextRenderer,
+) -> Option<gdk::Texture> {
     let (width, height) = (object.frame.width, object.frame.height);
     let longest = width.max(height).mm();
-    let dpi = SCREEN_DPI.min(MAX_DOTS * 25.4 / longest).max(1.0) as u16;
+    let dpi = match object.content {
+        // A code grows by whole dots: at another resolution than the printer's,
+        // it would not have the size it prints at.
+        Content::Code(_) => print_dpi,
+        _ => SCREEN_DPI.min(MAX_DOTS * 25.4 / longest).max(1.0) as u16,
+    };
     let bitmap = Document::render_content(&object.content, width, height, dpi, renderer).ok()?;
     let hidden = Document::hidden_area(&object.content, width, height, dpi);
     Some(texture(&bitmap, hidden.as_ref().map(|area| (area, tape))))
@@ -912,7 +928,7 @@ mod tests {
 
             let object = document.object(id).expect("added");
             let texture =
-                picture(object, document.background, &mut TextRenderer::new()).expect("drawn");
+                picture(object, document.background, 180, &mut TextRenderer::new()).expect("drawn");
 
             let (width, height) = (texture.width() as usize, texture.height() as usize);
             let mut pixels = vec![0; width * height * 4];
