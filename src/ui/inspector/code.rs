@@ -23,6 +23,7 @@ pub(crate) struct Group {
     pub(crate) group: adw::PreferencesGroup,
     pub(crate) symbology: adw::ComboRow,
     pub(crate) data: adw::EntryRow,
+    pub(crate) quiet_zone: adw::SwitchRow,
     pub(crate) caption: adw::SwitchRow,
     pub(crate) check_digit: adw::SwitchRow,
     pub(crate) bearer_bars: adw::SwitchRow,
@@ -34,6 +35,8 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     let names: Vec<_> = Symbology::ALL.iter().map(|kind| name(*kind)).collect();
     let symbology = combo("Type", &names);
     let data = adw::EntryRow::builder().title("Content").build();
+    let quiet_zone = switch("Blank Zone");
+    quiet_zone.set_subtitle("Helps scanners, but makes the code smaller");
     let caption = switch("Text Under the Bars");
     let check_digit = switch("Check Digit");
     let bearer_bars = switch("Bars Above and Below");
@@ -44,6 +47,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     group.add(&check_digit);
     group.add(&bearer_bars);
     group.add(&correction);
+    group.add(&quiet_zone);
 
     let guard = Guard::default();
     let set = {
@@ -67,6 +71,11 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         #[strong]
         set,
         move |row| set(CodeField::Data(row.text().into()))
+    ));
+    quiet_zone.connect_active_notify(glib::clone!(
+        #[strong]
+        set,
+        move |row| set(CodeField::QuietZone(row.is_active()))
     ));
     caption.connect_active_notify(glib::clone!(
         #[strong]
@@ -96,6 +105,8 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         symbology,
         #[weak]
         data,
+        #[weak]
+        quiet_zone,
         #[weak]
         caption,
         #[weak]
@@ -129,6 +140,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 if data.text() != code.data.as_str() {
                     data.set_text(&code.data);
                 }
+                quiet_zone.set_active(code.quiet_zone);
                 caption.set_active(code.caption);
                 check_digit.set_active(code.check_digit);
                 bearer_bars.set_active(code.bearer_bars);
@@ -144,6 +156,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         group,
         symbology,
         data,
+        quiet_zone,
         caption,
         check_digit,
         bearer_bars,

@@ -263,12 +263,16 @@ pub(crate) enum Correction {
     High,
 }
 
-/// A barcode or a two-dimensional code, always on a blank background. Each
+/// A barcode or a two-dimensional code, always on a white background. Each
 /// setting is kept when the type changes, for the types it applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Code {
     pub(crate) symbology: Symbology,
     pub(crate) data: String,
+    /// Keep the blank around the code that scanners expect. Without it, the
+    /// code can be larger in the same box.
+    #[serde(default = "kept")]
+    pub(crate) quiet_zone: bool,
     /// Write the content under the bars.
     #[serde(default)]
     pub(crate) caption: bool,
@@ -281,6 +285,10 @@ pub(crate) struct Code {
     /// QR code only.
     #[serde(default)]
     pub(crate) correction: Correction,
+}
+
+fn kept() -> bool {
+    true
 }
 
 /// Tables become a new variant.

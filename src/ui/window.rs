@@ -1488,6 +1488,8 @@ mod tests {
         assert_eq!(fields.group.title(), "Two-Dimensional Code");
         assert!(fields.correction.is_visible() && !fields.caption.is_visible());
         fields.data.set_text("rack 4");
+        assert!(fields.quiet_zone.is_active());
+        fields.quiet_zone.set_active(false);
         fields.correction.set_selected(3);
 
         // Code 39, then ITF: each has a setting of its own.
@@ -1506,7 +1508,7 @@ mod tests {
         assert_eq!(code.data, "rack 4");
         assert_eq!(code.symbology, Symbology::Itf);
         assert_eq!(code.correction, crate::document::Correction::High);
-        assert!(code.check_digit && code.bearer_bars && !code.caption);
+        assert!(code.check_digit && code.bearer_bars && !code.caption && !code.quiet_zone);
     }
 
     #[gtk::test]

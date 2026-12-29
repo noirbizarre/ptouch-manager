@@ -71,7 +71,8 @@ impl Symbology {
         }
     }
 
-    /// The blank modules the engine keeps around the code when there is room.
+    /// The blank modules the engine keeps around a code when asked, and when
+    /// there is room.
     fn quiet(self) -> u32 {
         match self {
             Self::QrCode => 4,
@@ -101,6 +102,7 @@ impl Code {
         Self {
             symbology,
             data: symbology.sample().into(),
+            quiet_zone: true,
             caption: true,
             check_digit: false,
             bearer_bars: false,
@@ -113,7 +115,7 @@ impl Code {
             symbology: self.symbology.engine(),
             data: self.data.clone(),
             human_readable: self.caption && !self.symbology.two_dimensional(),
-            quiet_zone: true,
+            quiet_zone: self.quiet_zone,
             check_digit: self.check_digit,
             bearer_bar: self.bearer_bars,
             ecc_level: match self.correction {
@@ -164,14 +166,23 @@ impl Code {
         })
     }
 
-    /// The dots of one module in a box, with all the blank around the code.
+    /// The blank modules wanted on each side.
+    fn quiet(&self) -> u32 {
+        if self.quiet_zone {
+            self.symbology.quiet()
+        } else {
+            0
+        }
+    }
+
+    /// The dots of one module in a box, with all the blank wanted around the code.
     /// `None` when the box cannot hold the code at all.
     pub(crate) fn module_dots(&self, width: u32, height: u32) -> Option<u32> {
         let (across, down) = self.modules()?;
         if width < across || down.is_some_and(|down| height < down) {
             return None;
         }
-        let quiet = 2 * self.symbology.quiet();
+        let quiet = 2 * self.quiet();
         let scale = width / (across + quiet);
         Some(down.map_or(scale, |down| scale.min(height / (down + quiet))))
     }
@@ -180,7 +191,7 @@ impl Code {
     /// code is as high as the user likes.
     pub(crate) fn box_for(&self, scale: u32) -> Option<(u32, Option<u32>)> {
         let (across, down) = self.modules()?;
-        let quiet = 2 * self.symbology.quiet();
+        let quiet = 2 * self.quiet();
         let times = |modules: u32| (modules + quiet) * scale;
         Some((times(across), down.map(times)))
     }
@@ -241,6 +252,29 @@ mod tests {
         assert_eq!(Code::new(Symbology::QrCode).modules(), Some((21, Some(21))));
         // Three guards, and seven modules for each of twelve digits.
         assert_eq!(Code::new(Symbology::Ean13).modules(), Some((95, None)));
+    }
+
+    #[rstest]
+    #[case::qr(Symbology::QrCode)]
+    #[case::bars(Symbology::Code128)]
+    fn without_its_blank_zone_a_code_is_larger(#[case] symbology: Symbology) {
+        let kept = Code::new(symbology);
+        let removed = Code {
+            quiet_zone: false,
+            ..kept.clone()
+        };
+        let mut renderer = TextRenderer::new();
+        // The columns between the first and the last black dot.
+        let mut span = |code: &Code| {
+            let dots = code.dots(210, 70, &mut renderer).expect("drawn");
+            let black: Vec<_> = (0..210)
+                .filter(|x| (0..70).any(|y| dots.get_pixel(*x, y)))
+                .collect();
+            black[black.len() - 1] - black[0]
+        };
+
+        assert!(span(&removed) > span(&kept));
+        assert!(removed.module_dots(210, 70) > kept.module_dots(210, 70));
     }
 
     #[rstest]

@@ -103,6 +103,7 @@ impl StrokeField {
 pub(crate) enum CodeField {
     Symbology(Symbology),
     Data(String),
+    QuietZone(bool),
     Caption(bool),
     CheckDigit(bool),
     BearerBars(bool),
@@ -123,6 +124,7 @@ impl CodeField {
                 }
             }
             Self::Data(value) => code.data = value,
+            Self::QuietZone(value) => code.quiet_zone = value,
             Self::Caption(value) => code.caption = value,
             Self::CheckDigit(value) => code.check_digit = value,
             Self::BearerBars(value) => code.bearer_bars = value,

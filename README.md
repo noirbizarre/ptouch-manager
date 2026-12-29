@@ -68,9 +68,11 @@ A file saved by a newer version is refused: update P-Touch Manager to open it.
 
 A code is a QR Code or a Data Matrix, or a Code 128, Code 39, Code 93, EAN-13,
 EAN-8, UPC-A, ITF or Codabar barcode. Its type and content are in the
-properties, with the text under the bars, the error correction of a QR code, the
+properties, with the blank zone around the code, the text under the bars, the error correction of a QR code, the
 check digit of Code 39 and the bars above and below ITF. A code always has a
-blank background, and a QR Code or a Data Matrix stays square.
+white background, and a QR Code or a Data Matrix stays square. The blank zone is
+kept unless you turn it off: the code is then larger in the same box, but may be
+harder to scan.
 
 A code grows by whole printer dots, so it does not always fill its box. You are
 told when the content does not suit the type, or when the code does not fit in its

@@ -161,6 +161,7 @@ mod tests {
             document.add(
                 rect(1.0, 1.0, 20.0, 8.0),
                 Content::Code(Code {
+                    quiet_zone: false,
                     check_digit: true,
                     bearer_bars: true,
                     correction: Correction::High,
