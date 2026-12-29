@@ -76,6 +76,19 @@ pub(crate) enum Issue {
 }
 
 impl Issue {
+    /// The object the problem is about, if it is about one.
+    pub(crate) fn object(&self) -> Option<ObjectId> {
+        match self {
+            Self::ObjectGeometry { id }
+            | Self::OutsideLabel { id }
+            | Self::InMargins { id }
+            | Self::Unprintable { id, .. }
+            | Self::FontSize { id }
+            | Self::EmptyImage { id } => Some(*id),
+            Self::LabelSize { .. } | Self::Margins | Self::TapeWidth { .. } => None,
+        }
+    }
+
     /// Whether the label cannot be rendered at all, as opposed to rendering with
     /// something cut off or misplaced.
     pub(super) fn prevents_rendering(&self) -> bool {
@@ -311,6 +324,7 @@ mod tests {
         let empty = document.add(
             rect(5.0, 2.0, 10.0, 4.0),
             Content::Image(Image {
+                name: String::new(),
                 data: Default::default(),
             }),
         );

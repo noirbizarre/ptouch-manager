@@ -1,0 +1,272 @@
+//! The commands on objects. Each can be undone.
+
+use super::{Editor, drag, kept_on};
+use crate::document::{
+    Content, Document, Image, Length, Loaded, Object, ObjectId, Rect, Rotation, Text,
+};
+
+/// The box of a new text, when the label has the room.
+const NEW_TEXT_WIDTH: Length = Length::from_um(20_000);
+/// How far a new object is put from one already in its place.
+const CASCADE: Length = Length::from_um(1_000);
+
+/// A setting of a text, with its new value.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum TextField {
+    Content(String),
+    Font(String),
+    /// `None` fits the text to its box.
+    Size(Option<crate::document::FontSize>),
+    Bold(bool),
+    Italic(bool),
+    Underline(bool),
+    Align(crate::document::Align),
+}
+
+impl TextField {
+    fn apply(self, text: &mut Text) {
+        match self {
+            Self::Content(value) => text.content = value,
+            Self::Font(value) => text.font = value,
+            Self::Size(value) => text.size = value,
+            Self::Bold(value) => text.bold = value,
+            Self::Italic(value) => text.italic = value,
+            Self::Underline(value) => text.underline = value,
+            Self::Align(value) => text.align = value,
+        }
+    }
+
+    /// Only what is typed or stepped is grouped: each switch is its own step.
+    fn group(&self) -> Option<&'static str> {
+        match self {
+            Self::Content(_) => Some("content"),
+            Self::Size(Some(_)) => Some("font size"),
+            _ => None,
+        }
+    }
+}
+
+/// The area inside the margins.
+fn room(document: &Document) -> Rect {
+    let (width, height) = document.size();
+    let margins = document.margins;
+    Rect::new(
+        margins.left,
+        margins.top,
+        width - margins.left - margins.right,
+        height - margins.top - margins.bottom,
+    )
+}
+
+/// A box of `width` by `height` in the middle of `room`.
+fn centred(room: Rect, width: Length, height: Length) -> Rect {
+    Rect::new(
+        room.x + (room.width - width).half(),
+        room.y + (room.height - height).half(),
+        width,
+        height,
+    )
+}
+
+/// The largest box of these proportions, no larger than `width` by `height`.
+pub(super) fn fitted(proportions: f64, width: Length, height: Length) -> (Length, Length) {
+    let (width, height) = (width.max(CASCADE), height.max(CASCADE));
+    let wide = height.um() as f64 * proportions;
+    if wide <= width.um() as f64 {
+        (Length::from_um(wide.round() as i64), height)
+    } else {
+        let tall = width.um() as f64 / proportions;
+        (width, Length::from_um(tall.round() as i64))
+    }
+}
+
+/// Put an object in front and return its id, moved aside if it would hide one.
+/// It moves down only while that keeps it inside the margins.
+fn place(document: &mut Document, mut frame: Rect, content: Content) -> ObjectId {
+    let bottom = room(document).bottom();
+    while document
+        .objects()
+        .iter()
+        .any(|object| object.frame == frame)
+    {
+        frame.x = frame.x + CASCADE;
+        if frame.bottom() + CASCADE <= bottom {
+            frame.y = frame.y + CASCADE;
+        }
+    }
+    document.add(frame, content)
+}
+
+impl Editor {
+    /// Add a text box in the middle of the label and select it.
+    pub(crate) fn add_text(&mut self) {
+        let mut added = None;
+        self.change(None, |document| {
+            let room = room(document);
+            let width = NEW_TEXT_WIDTH.min(room.width).max(CASCADE);
+            // On a vertical label the room is tall: a line of text is not.
+            let height = room.height.min(width).max(CASCADE);
+            let text = Content::Text(Text {
+                content: "Text".into(),
+                ..Text::default()
+            });
+            added = Some(place(document, centred(room, width, height), text));
+        });
+        self.select(added.or(self.selected));
+    }
+
+    /// Add an image as large as the margins allow and select it.
+    pub(crate) fn add_image(&mut self, loaded: Loaded) {
+        let mut added = None;
+        self.change(None, |document| {
+            let room = room(document);
+            let (width, height) = fitted(loaded.proportions, room.width, room.height);
+            let frame = centred(room, width, height);
+            added = Some(place(document, frame, Content::Image(loaded.image)));
+        });
+        self.select(added.or(self.selected));
+    }
+
+    /// Give the selected image another file, keeping its place.
+    pub(crate) fn replace_image(&mut self, loaded: Loaded) {
+        let Some(id) = self.selected_image() else {
+            return;
+        };
+        self.change(None, |document| {
+            let room = room(document);
+            let Some(object) = document.object_mut(id) else {
+                return;
+            };
+            let old = object.frame;
+            // The same height, unless the new proportions then overflow.
+            let (width, height) = fitted(loaded.proportions, room.width, old.height);
+            object.frame = Rect::new(
+                old.x + (old.width - width).half(),
+                old.y + (old.height - height).half(),
+                width,
+                height,
+            );
+            object.content = Content::Image(loaded.image);
+        });
+    }
+
+    fn selected_image(&self) -> Option<ObjectId> {
+        let object = self.selected()?;
+        matches!(object.content, Content::Image(Image { .. })).then(|| object.id())
+    }
+
+    pub(crate) fn delete(&mut self) {
+        let Some(id) = self.selected else { return };
+        self.change(None, |document| {
+            document.remove(id);
+        });
+        self.select(None);
+    }
+
+    pub(crate) fn duplicate(&mut self) {
+        let Some(original) = self.selected().cloned() else {
+            return;
+        };
+        let mut added = None;
+        self.change(None, |document| {
+            let id = place(document, original.frame, original.content);
+            if let Some(copy) = document.object_mut(id) {
+                copy.rotation = original.rotation;
+            }
+            added = Some(id);
+        });
+        self.select(added.or(self.selected));
+    }
+
+    pub(crate) fn bring_to_front(&mut self) {
+        let Some(id) = self.selected else { return };
+        self.change(None, |document| document.bring_to_front(id));
+    }
+
+    pub(crate) fn send_to_back(&mut self) {
+        let Some(id) = self.selected else { return };
+        self.change(None, |document| document.send_to_back(id));
+    }
+
+    pub(crate) fn set_text(&mut self, field: TextField) {
+        let group = field.group().map(|name| (self.selected, name));
+        self.change_selected(group, |object| {
+            if let Content::Text(text) = &mut object.content {
+                field.apply(text);
+            }
+        });
+    }
+
+    pub(crate) fn set_rotation(&mut self, degrees: i32) {
+        self.change_selected(Some((self.selected, "rotation")), |object| {
+            object.rotation = Rotation::from(degrees);
+        });
+    }
+
+    pub(crate) fn set_x(&mut self, x: Length) {
+        self.change_selected(Some((self.selected, "x")), |object| object.frame.x = x);
+    }
+
+    pub(crate) fn set_y(&mut self, y: Length) {
+        self.change_selected(Some((self.selected, "y")), |object| object.frame.y = y);
+    }
+
+    /// An image keeps its proportions: its height follows.
+    pub(crate) fn set_width(&mut self, width: Length) {
+        self.change_selected(Some((self.selected, "width")), |object| {
+            if let Content::Image(_) = object.content {
+                let ratio = width.um() as f64 / object.frame.width.um().max(1) as f64;
+                let height = object.frame.height.um() as f64 * ratio;
+                object.frame.height = Length::from_um(height.round() as i64);
+            }
+            object.frame.width = width;
+        });
+    }
+
+    /// An image keeps its proportions: its width follows.
+    pub(crate) fn set_height(&mut self, height: Length) {
+        self.change_selected(Some((self.selected, "height")), |object| {
+            if let Content::Image(_) = object.content {
+                let ratio = height.um() as f64 / object.frame.height.um().max(1) as f64;
+                let width = object.frame.width.um() as f64 * ratio;
+                object.frame.width = Length::from_um(width.round() as i64);
+            }
+            object.frame.height = height;
+        });
+    }
+
+    /// Move the selected object, from the keyboard.
+    pub(crate) fn nudge(&mut self, dx: Length, dy: Length) {
+        let Some(size) = self.document.as_ref().map(Document::size) else {
+            return;
+        };
+        self.change_selected(Some((self.selected, "nudge")), |object| {
+            let frame = object.frame;
+            object.frame = kept_on(
+                size,
+                Rect {
+                    x: frame.x + dx,
+                    y: frame.y + dy,
+                    ..frame
+                },
+            );
+        });
+    }
+
+    /// Resize the selected object from its right and bottom sides.
+    pub(crate) fn grow(&mut self, width: Length, height: Length) {
+        self.change_selected(Some((self.selected, "grow")), |object| {
+            let proportional = matches!(object.content, Content::Image(_));
+            object.frame = drag::grown(object.frame, object.rotation, width, height, proportional);
+        });
+    }
+
+    fn change_selected(&mut self, group: Option<super::Group>, change: impl FnOnce(&mut Object)) {
+        let Some(id) = self.selected else { return };
+        self.change(group, |document| {
+            if let Some(object) = document.object_mut(id) {
+                change(object);
+            }
+        });
+    }
+}

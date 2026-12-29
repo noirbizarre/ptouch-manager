@@ -101,13 +101,15 @@ pub(crate) fn moved(start: Rect, dx: Length, dy: Length) -> Rect {
 }
 
 /// `start` with `handle` dragged by a distance, the opposite side staying where
-/// it is, even when the object is turned.
+/// it is, even when the object is turned. `proportional` keeps the ratio of
+/// width to height, as images need.
 pub(crate) fn resized(
     start: Rect,
     rotation: Rotation,
     handle: Handle,
     dx: Length,
     dy: Length,
+    proportional: bool,
 ) -> Rect {
     let (u, v) = axes(rotation);
     let (dx, dy) = (dx.um() as f64, dy.um() as f64);
@@ -119,22 +121,53 @@ pub(crate) fn resized(
         // An object already smaller than the minimum is not forced to grow.
         snap(asked).max(MIN_SIZE.min(from))
     };
-    let width = size(start.width, handle.x, dx * u.0 + dy * u.1);
-    let height = size(start.height, handle.y, dx * v.0 + dy * v.1);
+    let mut width = size(start.width, handle.x, dx * u.0 + dy * u.1);
+    let mut height = size(start.height, handle.y, dx * v.0 + dy * v.1);
+    if proportional {
+        let change = |to: Length, from: Length| to.um() as f64 / from.um().max(1) as f64;
+        let (across, down) = (change(width, start.width), change(height, start.height));
+        // A corner follows whichever direction the pointer went farthest in.
+        let factor = match (handle.x, handle.y) {
+            (_, 0) => across,
+            (0, _) => down,
+            _ if (across - 1.0).abs() > (down - 1.0).abs() => across,
+            _ => down,
+        };
+        (width, height) = scaled(start, factor);
+    }
     anchored(start, rotation, (handle.x, handle.y), width, height)
+}
+
+/// The size of `start` times `factor`, neither side below the minimum.
+fn scaled(start: Rect, factor: f64) -> (Length, Length) {
+    let smallest = |side: Length| MIN_SIZE.min(side).um() as f64 / side.um().max(1) as f64;
+    let factor = factor
+        .max(smallest(start.width))
+        .max(smallest(start.height));
+    let times = |side: Length| Length::from_um((side.um() as f64 * factor).round() as i64);
+    (times(start.width), times(start.height))
 }
 
 /// `start` made larger or smaller by exact amounts, for the keyboard, its left
 /// and top sides staying where they are.
-pub(crate) fn grown(start: Rect, rotation: Rotation, width: Length, height: Length) -> Rect {
+pub(crate) fn grown(
+    start: Rect,
+    rotation: Rotation,
+    width: Length,
+    height: Length,
+    proportional: bool,
+) -> Rect {
     let size = |from: Length, by: Length| (from + by).max(MIN_SIZE.min(from));
-    anchored(
-        start,
-        rotation,
-        (1, 1),
-        size(start.width, width),
-        size(start.height, height),
-    )
+    let (mut new_width, mut new_height) = (size(start.width, width), size(start.height, height));
+    if proportional {
+        let (to, from) = if width == Length::ZERO {
+            (new_height, start.height)
+        } else {
+            (new_width, start.width)
+        };
+        (new_width, new_height) = scaled(start, to.um() as f64 / from.um().max(1) as f64);
+    }
+    anchored(start, rotation, (1, 1), new_width, new_height)
 }
 
 /// `start` at another size, growing toward `side`. Rotation is about the centre,
@@ -267,7 +300,7 @@ mod tests {
     ) {
         let start = rect(10.0, 10.0, 10.0, 5.0);
 
-        let frame = resized(start, Rotation::from(0), handle, mm(2.0), mm(2.0));
+        let frame = resized(start, Rotation::from(0), handle, mm(2.0), mm(2.0), false);
 
         assert_eq!(frame, expected);
     }
@@ -278,7 +311,7 @@ mod tests {
         let right = Handle { x: 1, y: 0 };
 
         // Turned a quarter, its width points down.
-        let frame = resized(start, Rotation::from(90), right, mm(0.0), mm(2.0));
+        let frame = resized(start, Rotation::from(90), right, mm(0.0), mm(2.0), false);
 
         assert_eq!(frame.width, mm(12.0));
         // The opposite side, at the top once turned, has not moved.
@@ -286,12 +319,46 @@ mod tests {
         assert_eq!(top(frame), top(start));
     }
 
+    #[rstest]
+    #[case::the_corner_pulled_across(Handle { x: 1, y: 1 }, 10.0, 0.0, rect(10.0, 10.0, 20.0, 10.0))]
+    #[case::the_corner_pulled_down(Handle { x: 1, y: 1 }, 0.0, 5.0, rect(10.0, 10.0, 20.0, 10.0))]
+    #[case::a_side(Handle { x: 1, y: 0 }, -5.0, 3.0, rect(10.0, 11.25, 5.0, 2.5))]
+    fn a_proportional_resize_keeps_the_ratio(
+        #[case] handle: Handle,
+        #[case] dx: f64,
+        #[case] dy: f64,
+        #[case] expected: Rect,
+    ) {
+        let start = rect(10.0, 10.0, 10.0, 5.0);
+
+        let frame = resized(start, Rotation::from(0), handle, mm(dx), mm(dy), true);
+
+        assert_eq!(frame, expected);
+    }
+
+    #[test]
+    fn a_proportional_resize_stops_before_a_side_vanishes() {
+        let start = rect(0.0, 0.0, 10.0, 5.0);
+        let corner = Handle { x: 1, y: 1 };
+
+        let frame = resized(start, Rotation::from(0), corner, mm(-50.0), mm(-50.0), true);
+
+        assert_eq!(frame, rect(0.0, 0.0, 2.0, 1.0));
+    }
+
     #[test]
     fn resizing_stops_at_a_minimum_size() {
         let start = rect(10.0, 10.0, 10.0, 5.0);
         let corner = Handle { x: 1, y: 1 };
 
-        let frame = resized(start, Rotation::from(0), corner, mm(-50.0), mm(-50.0));
+        let frame = resized(
+            start,
+            Rotation::from(0),
+            corner,
+            mm(-50.0),
+            mm(-50.0),
+            false,
+        );
 
         assert_eq!(frame, rect(10.0, 10.0, 1.0, 1.0));
     }
