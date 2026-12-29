@@ -1,6 +1,8 @@
 //! The preview shown before a label is printed. It shows the dots that are sent,
 //! drawn outside the main loop, and says why they cannot be.
 
+mod settings;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -13,7 +15,8 @@ use ptouch_render::text::TextRenderer;
 use super::EDIT_SHORTCUTS;
 use super::printers::Controller;
 use crate::document::{Document, Issue, Media};
-use crate::printer::{Job, Printers, State};
+use crate::printer::{Abilities, Job, Printers, State};
+use settings::{Choices, Settings};
 
 /// The largest side of the preview texture, which every GPU accepts.
 const MAX_SIDE: u32 = 8192;
@@ -22,8 +25,16 @@ const MAX_SCALE: u32 = 4;
 /// The band of the tape that is not printed is shown in this grey.
 const EDGE_GREY: u8 = 224;
 
-/// The tape a label is drawn for, and what came out, once it is there.
-type Drawing = (Media, Option<Result<LabelBitmap, String>>);
+/// What a label is drawn for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Look {
+    media: Media,
+    high_resolution: bool,
+    mirrored: bool,
+}
+
+/// How a label is drawn, and what came out, once it is there.
+type Drawing = (Look, Option<Result<LabelBitmap, String>>);
 
 /// The widgets of the preview and what it is showing.
 pub(super) struct Preview {
@@ -34,9 +45,10 @@ pub(super) struct Preview {
     pub(super) obstacle: gtk::Label,
     pub(super) warnings: gtk::Label,
     pub(super) print: gtk::Button,
+    pub(super) settings: Settings,
     printers: Controller,
     document: RefCell<Option<Document>>,
-    /// The tape the label was last drawn for, and what came out.
+    /// How the label was last drawn, and what came out.
     drawn: RefCell<Option<Drawing>>,
     /// Numbers the drawings, so that a late one is ignored.
     drawing: Cell<u64>,
@@ -88,6 +100,14 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
     content.append(&details);
     content.append(&obstacle);
     content.append(&warnings);
+    let settings = settings::build();
+    content.append(&settings.group);
+    // The settings do not all fit in a low window.
+    let body = gtk::ScrolledWindow::builder()
+        .child(&content)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .build();
 
     let cancel = gtk::Button::builder()
         .label("_Cancel")
@@ -107,7 +127,7 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
     header.pack_end(&print);
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
-    view.set_content(Some(&content));
+    view.set_content(Some(&body));
 
     let dialog = adw::Dialog::builder()
         .title("Print")
@@ -135,6 +155,7 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
         obstacle,
         warnings,
         print,
+        settings,
         printers: printers.clone(),
         document: RefCell::default(),
         drawn: RefCell::default(),
@@ -143,6 +164,12 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
 
     let weak = Rc::downgrade(&preview);
     printers.store.subscribe(move |_| {
+        if let Some(preview) = weak.upgrade() {
+            preview.update();
+        }
+    });
+    let weak = Rc::downgrade(&preview);
+    preview.settings.connect_changed(move || {
         if let Some(preview) = weak.upgrade() {
             preview.update();
         }
@@ -177,6 +204,7 @@ impl Preview {
     pub(super) fn open(self: &Rc<Self>, document: Document, window: &impl IsA<gtk::Widget>) {
         self.document.replace(Some(document));
         self.drawn.replace(None);
+        self.settings.reset_copies();
         self.dialog.present(Some(window));
         // The cassette may have been changed since it was last read.
         self.printers.refresh();
@@ -190,15 +218,21 @@ impl Preview {
             return;
         };
         let printers = self.printers.store.snapshot();
+        let choices = self.settings.show(abilities(&printers));
         let media = media(&document, &printers);
         if let Some(media) = media {
+            let look = Look {
+                media,
+                high_resolution: choices.high_resolution,
+                mirrored: choices.mirrored,
+            };
             let stale = self
                 .drawn
                 .borrow()
                 .as_ref()
-                .is_none_or(|(drawn, _)| *drawn != media);
+                .is_none_or(|(drawn, _)| *drawn != look);
             if stale {
-                self.draw(document.clone(), media);
+                self.draw(document.clone(), look);
             }
         }
 
@@ -226,24 +260,17 @@ impl Preview {
         self.details.set_label(&details(&document, &printers));
     }
 
-    fn draw(self: &Rc<Self>, document: Document, media: Media) {
+    fn draw(self: &Rc<Self>, document: Document, look: Look) {
         let number = self.drawing.get() + 1;
         self.drawing.set(number);
-        self.drawn.replace(Some((media, None)));
+        self.drawn.replace(Some((look, None)));
         self.picture.set_paintable(None::<&gdk::Paintable>);
         let preview = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             // Loading the fonts and drawing take a moment.
-            let label = gio::spawn_blocking(move || {
-                document
-                    .render(&media, &mut TextRenderer::new())
-                    .map_err(|error| {
-                        let help = error.help().map(|help| help.to_string());
-                        format!("{error}. {}", help.unwrap_or_default())
-                    })
-            })
-            .await
-            .unwrap_or_else(|_| Err("The label could not be drawn.".to_owned()));
+            let label = gio::spawn_blocking(move || render(&document, look))
+                .await
+                .unwrap_or_else(|_| Err("The label could not be drawn.".to_owned()));
             let Some(preview) = preview.upgrade() else {
                 return;
             };
@@ -251,23 +278,58 @@ impl Preview {
                 return;
             }
             if let Ok(label) = &label {
-                preview.picture.set_paintable(Some(&texture(label, &media)));
+                preview.picture.set_paintable(Some(&texture(label, look)));
             }
-            preview.drawn.replace(Some((media, Some(label))));
+            preview.drawn.replace(Some((look, Some(label))));
             preview.update();
         });
     }
 
-    /// What is sent when the user confirms: the dots on screen.
+    /// What is sent when the user confirms: the dots on screen, as set.
     fn job(&self) -> Option<Job> {
+        let Choices { copies, cut, .. } = self
+            .settings
+            .show(abilities(&self.printers.store.snapshot()));
         let drawn = self.drawn.borrow();
-        let (media, label) = drawn.as_ref()?;
+        let (look, label) = drawn.as_ref()?;
         let label = label.as_ref()?.as_ref().ok()?;
         Some(Job {
-            tape_mm: tape_mm(media),
+            tape_mm: tape_mm(&look.media),
             label: label.clone(),
+            high_resolution: look.high_resolution,
+            copies,
+            cut,
         })
     }
+}
+
+/// The dots to send, or why there are none.
+fn render(document: &Document, look: Look) -> Result<LabelBitmap, String> {
+    let mut renderer = TextRenderer::new();
+    let label = if look.high_resolution {
+        document.render_high_resolution(&look.media, &mut renderer)
+    } else {
+        document.render(&look.media, &mut renderer)
+    };
+    let label = label.map_err(|error| {
+        let help = error.help().map(|help| help.to_string());
+        format!("{error}. {}", help.unwrap_or_default())
+    })?;
+    Ok(if look.mirrored {
+        // Along the tape, to be read from the other side of a clear one.
+        label.flip_horizontal()
+    } else {
+        label
+    })
+}
+
+/// What the selected printer can do with its tape.
+fn abilities(printers: &Printers) -> Abilities {
+    printers
+        .selected()
+        .and_then(|printer| printer.state.details())
+        .map(|details| details.abilities)
+        .unwrap_or_default()
 }
 
 /// The width a printer reports for this tape.
@@ -355,7 +417,7 @@ fn details(document: &Document, printers: &Printers) -> String {
             .state
             .details()
             .and_then(|details| details.tape.as_ref())
-            .map(|tape| format!(" · {} mm {}", tape.width_mm, tape.kind.to_lowercase()));
+            .map(|tape| format!(" · {} mm {}", tape.width_mm, tape.kind));
         format!("{}{}", printer.model, tape.unwrap_or_default())
     });
     format!(
@@ -367,16 +429,17 @@ fn details(document: &Document, printers: &Printers) -> String {
 }
 
 /// The tape as it comes out: the dots of the label across its whole width, the
-/// unprinted band along both edges in grey.
-fn pixels(label: &LabelBitmap, media: &Media, scale: u32) -> (u32, u32, Vec<u8>) {
+/// unprinted band along both edges in grey. Each dot is `scale` pixels wide and
+/// tall.
+fn pixels(label: &LabelBitmap, media: &Media, scale: (u32, u32)) -> (u32, u32, Vec<u8>) {
     let across = media.width.dots(media.dpi).max(0) as u32;
     let across = across.max(label.height());
     let edge = (across - label.height()) / 2;
-    let (width, height) = (label.width() * scale, across * scale);
+    let (width, height) = (label.width() * scale.0, across * scale.1);
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
     for y in 0..height {
         for x in 0..width {
-            let (x, y) = (x / scale, y / scale);
+            let (x, y) = (x / scale.0, y / scale.1);
             let value = match y.checked_sub(edge).filter(|row| *row < label.height()) {
                 Some(row) if label.get_pixel(x, row) => 0,
                 Some(_) => 255,
@@ -388,9 +451,11 @@ fn pixels(label: &LabelBitmap, media: &Media, scale: u32) -> (u32, u32, Vec<u8>)
     (width, height, pixels)
 }
 
-fn texture(label: &LabelBitmap, media: &Media) -> gdk::Texture {
-    let scale = (MAX_SIDE / label.width().max(1)).clamp(1, MAX_SCALE);
-    let (width, height, pixels) = pixels(label, media, scale);
+fn texture(label: &LabelBitmap, look: Look) -> gdk::Texture {
+    // A dot of high resolution is half as long as it is wide.
+    let tall = if look.high_resolution { 2 } else { 1 };
+    let scale = (MAX_SIDE / label.width().max(1)).clamp(1, MAX_SCALE / tall);
+    let (width, height, pixels) = pixels(label, &look.media, (scale, scale * tall));
     gdk::MemoryTexture::new(
         width as i32,
         height as i32,
@@ -412,7 +477,7 @@ mod tests {
         let mut label = LabelBitmap::new(3, media.printable_dots);
         label.set_pixel(1, 0, true);
 
-        let (width, height, pixels) = pixels(&label, &media, 2);
+        let (width, height, pixels) = pixels(&label, &media, (2, 2));
 
         let across = media.width.dots(media.dpi) as u32;
         assert_eq!((width, height), (6, across * 2));

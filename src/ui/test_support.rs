@@ -117,7 +117,8 @@ impl Backend for FakePrinters {
         fake.reply.clone().unwrap_or_else(|| Ok(Details::default()))
     }
 
-    fn print(&self, _: &Link, job: &Job) -> Result<(), Problem> {
+    fn print(&self, _: &Link, job: &Job, sending: &dyn Fn(u8)) -> Result<(), Problem> {
+        (1..=job.copies).for_each(sending);
         drop(self.1.lock());
         let mut fake = self.0.lock().unwrap();
         fake.printed.push(job.clone());

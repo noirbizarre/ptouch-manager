@@ -79,6 +79,17 @@ the tape, with the unprinted band along both edges in grey. A vertical label is
 shown turned, as it comes out of the printer. The tape in the printer must be as
 wide as the label.
 
+The same window sets the job:
+
+- **Copies**, from 1 to 99.
+- **Cut Between Copies**: half cut (through the label, not its backing), full
+  cut, no cut (one strip), or never cut. The choices depend on the model and the
+  tape.
+- **Mirror**, for a clear tape read from the other side.
+- **High Resolution**, 180 × 360 dpi, on a PT-E560BT with laminated tape.
+
+The choices are kept until the application closes, except the copies.
+
 On the PT-E560BT, the printer adds 2 mm before and after the dots it receives.
 The blank ends of a label make up for them. A label with an object within 2 mm of
 an end comes out 2 mm longer for that end.

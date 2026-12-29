@@ -1,5 +1,7 @@
 //! Which printers are known, which one is selected and what each one is doing.
 
+use std::borrow::Cow;
+
 use super::{Details, Found, Link, PrinterId, Problem};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,29 +12,40 @@ pub(crate) enum State {
     Querying(u64),
     Ready(Details),
     /// Sending the job with this ticket. The status read before it is kept.
-    Printing(u64, Details),
+    Printing(u64, Details, Progress),
     Failed(Problem),
     Disconnected,
+}
+
+/// How far a job is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Progress {
+    pub(crate) copy: u8,
+    pub(crate) copies: u8,
 }
 
 impl State {
     /// What the printer last reported, while it is usable.
     pub(crate) fn details(&self) -> Option<&Details> {
         match self {
-            Self::Ready(details) | Self::Printing(_, details) => Some(details),
+            Self::Ready(details) | Self::Printing(_, details, _) => Some(details),
             _ => None,
         }
     }
 
-    pub(crate) fn summary(&self) -> &'static str {
-        match self {
+    pub(crate) fn summary(&self) -> Cow<'static, str> {
+        let fixed = match self {
             Self::Available => "Available",
             Self::Querying(_) => "Reading status…",
             Self::Ready(_) => "Ready",
+            Self::Printing(_, _, progress) if progress.copies > 1 => {
+                return format!("Printing {} of {}…", progress.copy, progress.copies).into();
+            }
             Self::Printing(..) => "Printing…",
             Self::Failed(problem) => problem.summary(),
             Self::Disconnected => "Disconnected",
-        }
+        };
+        fixed.into()
     }
 }
 
@@ -176,14 +189,15 @@ impl Printers {
 
     /// Reserve the selected printer for a job, if it is ready. The result of
     /// the job goes to [`Printers::printed`].
-    pub(crate) fn print(&mut self) -> Option<Query> {
+    pub(crate) fn print(&mut self, copies: u8) -> Option<Query> {
         let id = self.selected.as_ref()?;
         let printer = self.list.iter_mut().find(|printer| &printer.id == id)?;
         let State::Ready(details) = &printer.state else {
             return None;
         };
         self.tickets += 1;
-        printer.state = State::Printing(self.tickets, details.clone());
+        let progress = Progress { copy: 1, copies };
+        printer.state = State::Printing(self.tickets, details.clone(), progress);
         Some(Query {
             id: printer.id.clone(),
             link: printer.link.clone(),
@@ -191,20 +205,33 @@ impl Printers {
         })
     }
 
+    /// A copy of the job is being sent.
+    pub(crate) fn sending(&mut self, job: &Query, copy: u8) {
+        for printer in self.list.iter_mut().filter(|printer| printer.id == job.id) {
+            if let State::Printing(ticket, _, progress) = &mut printer.state
+                && *ticket == job.ticket
+            {
+                progress.copy = copy;
+            }
+        }
+    }
+
     pub(crate) fn printed(&mut self, job: &Query, result: &Result<(), Problem>) {
         let waiting = self.list.iter_mut().find(|printer| {
             printer.id == job.id
-                && matches!(printer.state, State::Printing(ticket, _) if ticket == job.ticket)
+                && matches!(printer.state, State::Printing(ticket, ..) if ticket == job.ticket)
         });
         let Some(printer) = waiting else { return };
-        let State::Printing(_, details) = &printer.state else {
+        let State::Printing(_, details, _) = &printer.state else {
             return;
         };
         printer.state = match result {
             Ok(()) => State::Ready(details.clone()),
             Err(Problem::Disconnected) => State::Disconnected,
             // The tape is not the one last read: it has to be read again.
-            Err(Problem::NoTape | Problem::WrongTape { .. }) => State::Available,
+            Err(Problem::NoTape | Problem::WrongTape { .. } | Problem::TapeSettings) => {
+                State::Available
+            }
             Err(problem) => State::Failed(problem.clone()),
         };
     }
@@ -312,20 +339,30 @@ mod tests {
     fn a_printer_is_left_alone_while_it_prints() {
         let mut printers = ready();
 
-        let job = printers.print().expect("a job");
+        let job = printers.print(1).expect("a job");
 
         assert!(matches!(selected(&printers).1, State::Printing(..)));
         assert_eq!(printers.refresh(), None);
-        assert_eq!(printers.print(), None);
+        assert_eq!(printers.print(1), None);
         assert_eq!(printers.scanned(Ok(vec![found("a", 2)])), None);
         printers.printed(&job, &Ok(()));
         assert_eq!(selected(&printers).1, &State::Ready(Details::default()));
     }
 
     #[test]
+    fn a_job_of_several_copies_says_which_one_is_printing() {
+        let mut printers = ready();
+        let job = printers.print(5).expect("a job");
+
+        printers.sending(&job, 2);
+
+        assert_eq!(selected(&printers).1.summary(), "Printing 2 of 5…");
+    }
+
+    #[test]
     fn a_failed_job_leaves_its_problem_on_the_printer() {
         let mut printers = ready();
-        let job = printers.print().expect("a job");
+        let job = printers.print(1).expect("a job");
 
         printers.printed(&job, &Err(Problem::Unconfirmed));
 
@@ -335,7 +372,7 @@ mod tests {
     #[test]
     fn a_refused_tape_is_read_again() {
         let mut printers = ready();
-        let job = printers.print().expect("a job");
+        let job = printers.print(1).expect("a job");
 
         printers.printed(&job, &Err(Problem::NoTape));
 
@@ -345,7 +382,7 @@ mod tests {
     #[test]
     fn a_printer_unplugged_during_a_job_stays_disconnected() {
         let mut printers = ready();
-        let job = printers.print().expect("a job");
+        let job = printers.print(1).expect("a job");
 
         printers.scanned(Ok(Vec::new()));
         printers.printed(&job, &Ok(()));

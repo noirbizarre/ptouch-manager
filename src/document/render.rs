@@ -67,6 +67,25 @@ impl Document {
         Ok(label)
     }
 
+    /// The dots to print at twice the resolution along the tape: twice the
+    /// columns of [`Document::render`], and the same rows.
+    pub(crate) fn render_high_resolution(
+        &self,
+        media: &Media,
+        renderer: &mut TextRenderer,
+    ) -> Result<LabelBitmap, RenderError> {
+        // The engine has square dots: draw them all twice as fine, then join
+        // the rows in pairs, as the print head is not finer.
+        let fine = Media {
+            dpi: media.dpi * 2,
+            printable_dots: media.printable_dots * 2,
+            ..*media
+        };
+        Ok(self
+            .render(&fine, renderer)?
+            .downsample_vertical_2x(media.printable_dots))
+    }
+
     /// One object alone and upright, filling a box of `width` by `height`: what
     /// the canvas draws, with the engine that prints.
     pub(crate) fn render_content(
@@ -238,6 +257,24 @@ mod tests {
                     .to_vec(),
             ),
         })
+    }
+
+    #[test]
+    fn high_resolution_doubles_the_columns_and_keeps_the_rows() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(10, 10, 20, 20), black_square());
+        let standard = render(&document);
+
+        let fine = document
+            .render_high_resolution(&media(), &mut TextRenderer::new())
+            .expect("renders");
+
+        assert_eq!(fine.height(), standard.height());
+        assert_eq!(fine.width(), mm(50.0).dots(360) as u32);
+        let [left, top, right, bottom] = ink(&standard).expect("ink");
+        let [fine_left, fine_top, fine_right, fine_bottom] = ink(&fine).expect("ink");
+        assert!(fine_left.abs_diff(left * 2) <= 2 && fine_right.abs_diff(right * 2) <= 2);
+        assert!(fine_top.abs_diff(top) <= 1 && fine_bottom.abs_diff(bottom) <= 1);
     }
 
     #[test]

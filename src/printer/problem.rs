@@ -72,6 +72,13 @@ pub(crate) enum Problem {
     )]
     WrongTape { installed_mm: u8, label_mm: u8 },
 
+    #[error("The tape in the printer does not allow the chosen settings")]
+    #[diagnostic(
+        code(ptouch_manager::printer::tape_settings),
+        help("Open the preview again and choose what this tape allows.")
+    )]
+    TapeSettings,
+
     /// Sending had started: something may have come out.
     #[error("Printing failed: {message}")]
     #[diagnostic(
@@ -107,7 +114,7 @@ impl Problem {
             Self::Reported { .. } => "Printer error",
             Self::Disconnected => "Disconnected",
             Self::NoTape => "No tape",
-            Self::WrongTape { .. } => "Other tape",
+            Self::WrongTape { .. } | Self::TapeSettings => "Other tape",
             Self::Interrupted { .. } => "Printing failed",
             Self::Unconfirmed => "Unconfirmed",
             Self::Usb { .. } => "USB error",

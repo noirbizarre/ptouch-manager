@@ -4,10 +4,12 @@
 use ptouch_render::bitmap::LabelBitmap;
 
 mod problem;
+mod settings;
 mod state;
 pub(crate) mod usb;
 
 pub(crate) use problem::Problem;
+pub(crate) use settings::{Abilities, Cut, Support};
 pub(crate) use state::{Printer, Printers, Query, State};
 
 /// Recognises a printer across reconnections.
@@ -51,19 +53,25 @@ pub(crate) struct Tape {
     pub(crate) dpi: u16,
 }
 
-/// One label to print, already drawn at the resolution of the printer.
+/// A label to print, already drawn at the resolution of the printer.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Job {
     /// The tape the label was drawn for, checked before sending.
     pub(crate) tape_mm: u8,
     /// One column per dot of length, one row per dot of the print area.
     pub(crate) label: LabelBitmap,
+    /// Drawn with twice the columns, at twice the resolution along the tape.
+    pub(crate) high_resolution: bool,
+    pub(crate) copies: u8,
+    pub(crate) cut: Cut,
 }
 
 /// What a printer reports about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Details {
     pub(crate) tape: Option<Tape>,
+    /// What can be asked of this printer with this tape.
+    pub(crate) abilities: Abilities,
 }
 
 /// Where printers come from. Calls block, so they run outside the main loop.
@@ -74,8 +82,9 @@ pub(crate) trait Backend: Send + Sync {
     /// Ask a printer for its status, without printing.
     fn query(&self, link: &Link) -> Result<Details, Problem>;
 
-    /// Print one label and wait for the printer to finish it.
-    fn print(&self, link: &Link, job: &Job) -> Result<(), Problem>;
+    /// Print every copy and wait for the printer to finish the last one.
+    /// `sending` is called with the number of each copy before it is sent.
+    fn print(&self, link: &Link, job: &Job, sending: &dyn Fn(u8)) -> Result<(), Problem>;
 
     /// Call `changed` whenever a printer is connected or disconnected.
     fn watch(&self, changed: Box<dyn Fn() + Send>);
