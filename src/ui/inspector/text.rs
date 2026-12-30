@@ -12,10 +12,10 @@ use crate::editor::{Editor, TextField};
 use crate::ui::store::Store;
 
 /// The first choice of the font list: the font of the system.
-const DEFAULT_FONT: &str = "Default";
+pub(super) const DEFAULT_FONT: &str = "Default";
 /// The size a text takes when it stops fitting its box.
-const FIXED_SIZE: f64 = 12.0;
-const ALIGNMENTS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
+pub(super) const FIXED_SIZE: f64 = 12.0;
+pub(super) const ALIGNMENTS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
 
 // Most widgets are only used by the tests outside this module.
 #[cfg_attr(not(test), expect(dead_code))]
@@ -236,7 +236,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
 }
 
 /// Listing the fonts of the system takes a moment: not on the main loop.
-fn list_fonts(font: &adw::ComboRow, chosen: &Rc<RefCell<String>>, guard: &Guard) {
+pub(super) fn list_fonts(font: &adw::ComboRow, chosen: &Rc<RefCell<String>>, guard: &Guard) {
     let (font, chosen, guard) = (font.downgrade(), Rc::clone(chosen), guard.clone());
     glib::spawn_future_local(async move {
         let Ok(names) = gio::spawn_blocking(ptouch_render::font::list_fonts).await else {
@@ -255,7 +255,7 @@ fn list_fonts(font: &adw::ComboRow, chosen: &Rc<RefCell<String>>, guard: &Guard)
 }
 
 /// Select `name`, or the default when it is not installed here.
-fn show_font(row: &adw::ComboRow, name: &str) {
+pub(super) fn show_font(row: &adw::ComboRow, name: &str) {
     let Some(model) = row.model().and_downcast::<gtk::StringList>() else {
         return;
     };

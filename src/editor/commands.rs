@@ -2,8 +2,9 @@
 
 use super::{Editor, drag, follow, kept_on};
 use crate::document::{
-    Code, Content, Correction, Document, Fill, Frame, FrameKind, Image, Length, Line, Loaded,
-    Object, ObjectId, Pattern, Rect, Rotation, Shape, ShapeKind, Symbology, Text,
+    Align, Axis, Code, Content, Correction, Document, Fill, FontSize, Frame, FrameKind, Image,
+    Length, Line, Loaded, MAX_TRACKS, Object, ObjectId, Pattern, Rect, Rotation, Shape, ShapeKind,
+    Symbology, Table, Text,
 };
 
 /// The box of a new text, when the label has the room.
@@ -54,6 +55,8 @@ const NEW_SHAPE_SIDE: Length = Length::from_um(8_000);
 /// its sample.
 const NEW_CODE_HEIGHT: Length = Length::from_um(10_000);
 const NEW_BARCODE_WIDTH: Length = Length::from_um(30_000);
+const NEW_TABLE_WIDTH: Length = Length::from_um(45_000);
+const NEW_TABLE_HEIGHT: Length = Length::from_um(10_000);
 /// The corners of a new frame.
 const NEW_CORNER: Length = Length::from_um(2_000);
 /// Thick enough to print as more than a row or two of dots at 180 dpi.
@@ -96,6 +99,60 @@ impl StrokeField {
             _ => {}
         }
     }
+}
+
+/// A setting of a whole table, with its new value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TableField {
+    Font(String),
+    /// `None` fits the texts to their cells.
+    Size(Option<FontSize>),
+    Bold(bool),
+    Italic(bool),
+    Underline(bool),
+    Align(Align),
+    Outer(Length),
+    Inner(Length),
+}
+
+impl TableField {
+    fn apply(self, table: &mut Table) {
+        match self {
+            Self::Font(value) => table.font = value,
+            Self::Size(value) => table.size = value,
+            Self::Bold(value) => table.bold = value,
+            Self::Italic(value) => table.italic = value,
+            Self::Underline(value) => table.underline = value,
+            Self::Align(value) => table.align = value,
+            Self::Outer(value) => table.outer = value.max(Length::ZERO),
+            Self::Inner(value) => table.inner = value.max(Length::ZERO),
+        }
+    }
+
+    fn group(&self) -> Option<&'static str> {
+        match self {
+            Self::Size(Some(_)) => Some("table font size"),
+            Self::Outer(_) => Some("border"),
+            Self::Inner(_) => Some("inner lines"),
+            _ => None,
+        }
+    }
+}
+
+/// A change of the rows, columns and cells, around the chosen cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableCommand {
+    InsertRowAbove,
+    InsertRowBelow,
+    RemoveRow,
+    InsertColumnLeft,
+    InsertColumnRight,
+    RemoveColumn,
+    MergeRight,
+    MergeDown,
+    Split,
+    EqualizeRows,
+    EqualizeColumns,
 }
 
 /// A setting of a code, with its new value.
@@ -401,6 +458,159 @@ impl Editor {
                 field.apply(text);
             }
         });
+    }
+
+    /// Add a table of two rows and three columns and select it.
+    pub(crate) fn add_table(&mut self) {
+        self.add(Content::Table(Table::new(2, 3)), |room| {
+            (
+                NEW_TABLE_WIDTH.min(room.width).max(CASCADE),
+                NEW_TABLE_HEIGHT.min(room.height).max(CASCADE),
+            )
+        });
+    }
+
+    pub(crate) fn set_table(&mut self, field: TableField) {
+        let group = field.group().map(|name| (self.selected, name));
+        self.change_selected(group, |object| {
+            if let Content::Table(table) = &mut object.content {
+                field.apply(table);
+            }
+        });
+    }
+
+    pub(crate) fn set_cell_text(&mut self, text: String) {
+        let Some(cell) = self.cell else { return };
+        let group = Some((self.selected, "cell content"));
+        self.change_selected(group, |object| {
+            if let Content::Table(table) = &mut object.content {
+                table.set_cell_text(cell, text);
+            }
+        });
+    }
+
+    /// Set the width of the column, or the height of the row, of the chosen
+    /// cell. The table takes the difference.
+    pub(crate) fn set_track(&mut self, axis: Axis, size: Length) {
+        let Some((row, column)) = self.cell else {
+            return;
+        };
+        let (name, index) = match axis {
+            Axis::Row => ("row height", row),
+            Axis::Column => ("column width", column),
+        };
+        self.change_selected(Some((self.selected, name)), |object| {
+            let Content::Table(table) = &mut object.content else {
+                return;
+            };
+            match axis {
+                Axis::Row => {
+                    object.frame.height =
+                        table.resize_track(axis, index, size, object.frame.height);
+                }
+                Axis::Column => {
+                    object.frame.width = table.resize_track(axis, index, size, object.frame.width);
+                }
+            }
+        });
+    }
+
+    /// Whether `command` would change the selected table.
+    pub(crate) fn can_change_table(&self, command: TableCommand) -> bool {
+        let Some(Content::Table(table)) = self.selected().map(|object| &object.content) else {
+            return false;
+        };
+        if command == TableCommand::EqualizeRows {
+            return table.count(Axis::Row) > 1;
+        }
+        if command == TableCommand::EqualizeColumns {
+            return table.count(Axis::Column) > 1;
+        }
+        let Some(cell) = self
+            .cell
+            .and_then(|(row, column)| table.cell_at(row, column))
+        else {
+            return false;
+        };
+        match command {
+            TableCommand::InsertRowAbove | TableCommand::InsertRowBelow => {
+                table.count(Axis::Row) < MAX_TRACKS
+            }
+            TableCommand::InsertColumnLeft | TableCommand::InsertColumnRight => {
+                table.count(Axis::Column) < MAX_TRACKS
+            }
+            TableCommand::RemoveRow => table.count(Axis::Row) > 1,
+            TableCommand::RemoveColumn => table.count(Axis::Column) > 1,
+            TableCommand::MergeRight => table.can_merge(cell.position(), Axis::Column),
+            TableCommand::MergeDown => table.can_merge(cell.position(), Axis::Row),
+            TableCommand::Split => cell.rows > 1 || cell.columns > 1,
+            TableCommand::EqualizeRows | TableCommand::EqualizeColumns => true,
+        }
+    }
+
+    pub(crate) fn change_table(&mut self, command: TableCommand) {
+        if !self.can_change_table(command) {
+            return;
+        }
+        let Some(room) = self.document.as_ref().map(Document::content_area) else {
+            return;
+        };
+        let cell = match (self.selected(), self.cell) {
+            (Some(object), Some((row, column))) => match &object.content {
+                Content::Table(table) => table.cell_at(row, column).cloned(),
+                _ => None,
+            },
+            _ => None,
+        };
+        // The chosen cell stays chosen, wherever it moves.
+        let mut chosen = self.cell;
+        if let Some(cell) = &cell {
+            match command {
+                TableCommand::InsertRowAbove => chosen = Some((cell.row + 1, cell.column)),
+                TableCommand::InsertColumnLeft => chosen = Some((cell.row, cell.column + 1)),
+                _ => chosen = Some(cell.position()),
+            }
+        }
+        self.change_selected(None, |object| {
+            let frame = object.frame;
+            let Content::Table(table) = &mut object.content else {
+                return;
+            };
+            // How far the table may grow without leaving the margins.
+            let limit = (room.right() - frame.x, room.bottom() - frame.y);
+            let (row, column, rows, columns) = cell.as_ref().map_or((0, 0, 1, 1), |cell| {
+                (cell.row, cell.column, cell.rows, cell.columns)
+            });
+            match command {
+                TableCommand::InsertRowAbove => {
+                    object.frame.height = table.insert(Axis::Row, row, frame.height, limit.1);
+                }
+                TableCommand::InsertRowBelow => {
+                    object.frame.height =
+                        table.insert(Axis::Row, row + rows, frame.height, limit.1);
+                }
+                TableCommand::RemoveRow => {
+                    object.frame.height = table.remove(Axis::Row, row, frame.height);
+                }
+                TableCommand::InsertColumnLeft => {
+                    object.frame.width = table.insert(Axis::Column, column, frame.width, limit.0);
+                }
+                TableCommand::InsertColumnRight => {
+                    object.frame.width =
+                        table.insert(Axis::Column, column + columns, frame.width, limit.0);
+                }
+                TableCommand::RemoveColumn => {
+                    object.frame.width = table.remove(Axis::Column, column, frame.width);
+                }
+                TableCommand::MergeRight => table.merge((row, column), Axis::Column),
+                TableCommand::MergeDown => table.merge((row, column), Axis::Row),
+                TableCommand::Split => table.split((row, column)),
+                TableCommand::EqualizeRows => table.equalize(Axis::Row),
+                TableCommand::EqualizeColumns => table.equalize(Axis::Column),
+            }
+        });
+        self.cell = chosen;
+        self.keep_cell();
     }
 
     pub(crate) fn set_rotation(&mut self, degrees: i32) {

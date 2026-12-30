@@ -16,12 +16,14 @@ use ptouch_render::shape::{self, ShapeFill, ShapeStyle};
 use ptouch_render::stroke::{PatternKind, StrokePattern};
 use ptouch_render::styled_text::{StyleSpan, TextStyle};
 use ptouch_render::surface::RasterLayer;
+use ptouch_render::table::{TableCell, TableData};
 use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRenderer};
 use thiserror::Error;
 
+use super::table::CELL_PADDING;
 use super::{
-    Align, Code, Content, Document, Fill, Frame, FrameKind, Issue, Length, Media, Object,
-    Orientation, Pattern, Rect, Shape, ShapeKind, Text,
+    Align, Axis, Code, Content, Document, Fill, FontSize, Frame, FrameKind, Issue, Length, Media,
+    Object, Orientation, Pattern, Rect, Shape, ShapeKind, Table, Text,
 };
 
 #[derive(Debug, Error, Diagnostic)]
@@ -65,6 +67,7 @@ impl Document {
         }
         let mut document = self.to_ptouch(media);
         self.draw_codes(&mut document, media, fine, renderer)?;
+        self.draw_tables(&mut document, renderer)?;
         let rendered = render_document(&document, media.printable_dots, media.dpi, renderer)?;
         // The engine extends the label to hold what overflows its end. The label
         // has a fixed length, so the excess is cut off.
@@ -145,7 +148,9 @@ impl Document {
                 (0..height).for_each(|y| (0..width).for_each(|x| area.set_pixel(x, y, true)));
                 return Some(area);
             }
-            Content::Text(_) | Content::Image(_) | Content::Line(_) => return None,
+            Content::Text(_) | Content::Image(_) | Content::Line(_) | Content::Table(_) => {
+                return None;
+            }
         };
         layer.ok()?.coverage
     }
@@ -221,6 +226,84 @@ impl Document {
         Ok(())
     }
 
+    /// Give each table the sizes of its box, and one size of letters for all
+    /// its cells: the engine would fit each on its own, "1" far larger than
+    /// "Port 10".
+    fn draw_tables(
+        &self,
+        document: &mut LabelDocument,
+        renderer: &mut TextRenderer,
+    ) -> Result<(), RenderError> {
+        for (object, element) in self.objects().iter().zip(&mut document.elements) {
+            let (Content::Table(table), LabelElement::Object(element)) = (&object.content, element)
+            else {
+                continue;
+            };
+            let (width, height) = (object.frame.width, object.frame.height);
+            let size = match table.size {
+                Some(size) => Some(size),
+                None => Self::table_font_size(table, width, height, renderer)?,
+            };
+            element.content = ObjectContent::Table {
+                table: Box::new(table_data(table, width, height, size)),
+            };
+        }
+        Ok(())
+    }
+
+    /// The largest size with which every text of a table of `width` by `height`
+    /// fits its cell. `None` without any text to fit.
+    pub(crate) fn table_font_size(
+        table: &Table,
+        width: Length,
+        height: Length,
+        renderer: &mut TextRenderer,
+    ) -> Result<Option<FontSize>, RenderError> {
+        /// The size the texts are measured at, and the dots they are drawn with.
+        const PROBE: f64 = 12.0;
+        const PROBE_DPI: u16 = 360;
+        /// The engine centres the line, not the ink: some of the room stays.
+        const SHARE: f64 = 0.9;
+        let probe_mm = PROBE * 25.4 / 72.0;
+        let mut fitted: Option<f64> = None;
+        for cell in table.cells() {
+            if cell.text.trim().is_empty() {
+                continue;
+            }
+            let (across, down) = table.text_room(cell, width, height);
+            let longest = cell.text.lines().map(|line| line.chars().count()).max();
+            let lines = cell.text.lines().count().max(1);
+            // Wide and high enough for any letter at the probe size.
+            let side = |count: usize, each: f64| {
+                Length::from_mm(((count + 1) as f64 * probe_mm * each).min(900.0))
+            };
+            let text = Text {
+                size: Some(FontSize::from_points(PROBE)),
+                align: Align::Left,
+                ..table.styled(&cell.text)
+            };
+            let bitmap = Self::render_content(
+                &Content::Text(text),
+                side(longest.unwrap_or(0), 1.3),
+                side(lines, 1.8),
+                PROBE_DPI,
+                renderer,
+            )?;
+            let Some((ink_width, ink_height)) = ink_size(&bitmap) else {
+                continue;
+            };
+            let mm = |dots: u32| f64::from(dots) * 25.4 / f64::from(PROBE_DPI);
+            // A cell with no room is reported, and must not shrink the others.
+            if across <= Length::ZERO || down <= Length::ZERO {
+                continue;
+            }
+            let size =
+                PROBE * SHARE * (across.mm() / mm(ink_width)).min(down.mm() / mm(ink_height));
+            fitted = Some(fitted.map_or(size, |other| other.min(size)));
+        }
+        Ok(fitted.map(|size| FontSize::from_points(size.clamp(1.0, 512.0))))
+    }
+
     fn element(&self, object: &Object, media: &Media) -> LabelObject {
         let frame = object.frame;
         let (center_x, center_y) = (frame.x + frame.width.half(), frame.y + frame.height.half());
@@ -265,11 +348,7 @@ fn content(content: &Content, height: Length, dpi: u16) -> ObjectContent {
         Content::Text(text) => ObjectContent::Text {
             content: text.content.clone(),
             font_size: text.size.map(|size| size.points() as f32),
-            align: match text.align {
-                Align::Left => TextAlign::Left,
-                Align::Center => TextAlign::Center,
-                Align::Right => TextAlign::Right,
-            },
+            align: text_align(text.align),
             line_spacing: DEFAULT_LINE_SPACING,
             styles: styles(text),
             vertical: false,
@@ -299,8 +378,9 @@ fn content(content: &Content, height: Length, dpi: u16) -> ObjectContent {
         Content::Frame(frame) => ObjectContent::Frame {
             style: frame_style(*frame),
         },
-        // Replaced by `draw_codes`, which needs the size in dots.
-        Content::Code(_) => ObjectContent::Padding,
+        // Replaced by `draw_codes` and `draw_tables`, which need the size of
+        // the box.
+        Content::Code(_) | Content::Table(_) => ObjectContent::Padding,
     }
 }
 
@@ -409,6 +489,66 @@ fn drawing(data: &[u8], height: u32) -> Option<RasterLayer> {
 }
 
 /// The engine sets the font and style of a text through spans: one covers it all.
+/// The width and height of what is black, `None` when nothing is.
+fn ink_size(bitmap: &LabelBitmap) -> Option<(u32, u32)> {
+    let black = (0..bitmap.height())
+        .flat_map(|y| (0..bitmap.width()).map(move |x| (x, y)))
+        .filter(|&(x, y)| bitmap.get_pixel(x, y));
+    let bounds = black.fold(None, |bounds: Option<[u32; 4]>, (x, y)| {
+        let [left, top, right, bottom] = bounds.unwrap_or([x, y, x, y]);
+        Some([left.min(x), top.min(y), right.max(x), bottom.max(y)])
+    })?;
+    let [left, top, right, bottom] = bounds;
+    Some((right - left + 1, bottom - top + 1))
+}
+
+/// A table as the engine reads it, in a box of `width` by `height`.
+fn table_data(table: &Table, width: Length, height: Length, size: Option<FontSize>) -> TableData {
+    let tracks = |axis, total| {
+        table
+            .sizes(axis, total)
+            .into_iter()
+            // The engine refuses thinner ones, and only uses their ratios.
+            .map(|size| size.mm().max(0.5))
+            .collect()
+    };
+    TableData {
+        columns_mm: tracks(Axis::Column, width),
+        rows_mm: tracks(Axis::Row, height),
+        outer_border_mm: table.outer.mm(),
+        outer_pattern: Default::default(),
+        inner_grid_mm: table.inner.mm(),
+        inner_pattern: Default::default(),
+        cell_padding_mm: CELL_PADDING.mm(),
+        fill: FrameFill::None,
+        cells: table
+            .cells()
+            .iter()
+            .map(|cell| {
+                let text = table.styled(&cell.text);
+                TableCell {
+                    row: cell.row,
+                    col: cell.column,
+                    row_span: cell.rows,
+                    col_span: cell.columns,
+                    font_size: size.map(|size| size.points() as f32),
+                    align: text_align(table.align),
+                    styles: styles(&text),
+                    ..TableCell::new(cell.row, cell.column, cell.text.clone())
+                }
+            })
+            .collect(),
+    }
+}
+
+fn text_align(align: Align) -> TextAlign {
+    match align {
+        Align::Left => TextAlign::Left,
+        Align::Center => TextAlign::Center,
+        Align::Right => TextAlign::Right,
+    }
+}
+
 fn styles(text: &Text) -> Vec<StyleSpan> {
     let style = TextStyle {
         font_name: Some(text.font.clone()).filter(|font| !font.trim().is_empty()),
@@ -438,7 +578,7 @@ mod tests {
 
     use super::*;
     use crate::document::tests::{mm, rect, text};
-    use crate::document::{Code, FontSize, Image, Line, Rotation, Symbology};
+    use crate::document::{Code, Image, Line, Rotation, Symbology};
 
     /// A black square as SVG: no fixture file, and no font to depend on.
     fn black_square() -> Content {
@@ -705,6 +845,74 @@ mod tests {
                 assert_eq!(both, (one, one), "at {x} {y}");
             }
         }
+    }
+
+    fn table(texts: &[&str]) -> Table {
+        let mut table = Table::new(1, texts.len());
+        for (column, text) in texts.iter().enumerate() {
+            table.set_cell_text((0, column), (*text).to_owned());
+        }
+        table
+    }
+
+    fn fitted(table: &Table) -> f64 {
+        let size = Document::table_font_size(table, mm(40.0), mm(9.0), &mut TextRenderer::new());
+        size.expect("measured").expect("a text").points()
+    }
+
+    #[test]
+    fn every_cell_takes_the_size_of_the_tightest() {
+        let narrow = fitted(&table(&["1", "1"]));
+        let long = fitted(&table(&["1", "Port 10 and more"]));
+
+        assert!(long < narrow, "{long} {narrow}");
+    }
+
+    #[test]
+    fn a_table_without_text_has_no_size_to_fit() {
+        let size = Document::table_font_size(
+            &Table::new(2, 2),
+            mm(40.0),
+            mm(9.0),
+            &mut TextRenderer::new(),
+        );
+
+        assert_eq!(size.expect("measured"), None);
+    }
+
+    /// The black dots of the columns in `from..to`, lines apart.
+    fn black_in(bitmap: &LabelBitmap, from: u32, to: u32) -> usize {
+        (from..to)
+            // Inside the border of a box 70 dots high.
+            .flat_map(|x| (5..64).map(move |y| (x, y)))
+            .filter(|&(x, y)| bitmap.get_pixel(x, y))
+            .count()
+    }
+
+    #[test]
+    fn a_table_prints_its_lines_and_texts() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(0, 0, 200, 70), Content::Table(table(&["AB", ""])));
+
+        let bitmap = render(&document);
+
+        // The border, the line between the two cells and the text of the first.
+        assert!(bitmap.get_pixel(0, 35) && bitmap.get_pixel(199, 35));
+        assert!((98..=101).any(|x| bitmap.get_pixel(x, 35)));
+        assert!(black_in(&bitmap, 4, 95) > 0);
+        assert_eq!(black_in(&bitmap, 105, 195), 0);
+    }
+
+    #[test]
+    fn a_table_is_drawn_at_high_resolution() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(0, 0, 200, 70), Content::Table(table(&["AB", "C"])));
+
+        let fine = document
+            .render_high_resolution(&media(), &mut TextRenderer::new())
+            .expect("renders");
+
+        assert!(fine.get_pixel(0, 35) && black_in(&fine, 10, 190) > 0);
     }
 
     #[test]

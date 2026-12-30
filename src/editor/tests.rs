@@ -1,7 +1,7 @@
 use super::*;
 use crate::document::{
-    Code, Correction, Fill, Frame, FrameKind, Image, Loaded, Media, Orientation, Rotation,
-    ShapeKind, Symbology, Text,
+    Axis, Code, Correction, Fill, Frame, FrameKind, Image, Loaded, Media, Orientation, Rotation,
+    ShapeKind, Symbology, Table, Text,
 };
 
 fn mm(value: f64) -> Length {
@@ -846,4 +846,148 @@ fn typing_the_content_is_one_step() {
     editor.undo();
 
     assert_eq!(code(&editor).data, "P-Touch");
+}
+
+fn table(editor: &Editor) -> Table {
+    match &editor.selected().expect("selected").content {
+        Content::Table(table) => table.clone(),
+        _ => panic!("a table"),
+    }
+}
+
+/// A new table, and the screen.
+fn with_table() -> (Editor, View) {
+    let mut editor = editor();
+    editor.add_table();
+    let view = view_of(&editor);
+    (editor, view)
+}
+
+fn view_of(editor: &Editor) -> View {
+    let size = editor.document().expect("open").size();
+    View::new(editor.zoom, size, 1000.0, 400.0)
+}
+
+/// A point of the selected table, as shares of its width and height.
+fn at_share(editor: &Editor, across: f64, down: f64) -> Point {
+    let frame = frame(editor);
+    let share = |length: Length, part: f64| mm(length.mm() * part);
+    view_of(editor).to_screen(
+        frame.x + share(frame.width, across),
+        frame.y + share(frame.height, down),
+    )
+}
+
+#[test]
+fn a_new_table_is_ready_to_be_filled() {
+    let (editor, _) = with_table();
+
+    let table = table(&editor);
+    assert_eq!((table.count(Axis::Row), table.count(Axis::Column)), (2, 3));
+    assert_eq!(editor.cell(), None);
+    assert_eq!(editor.document().expect("open").validate(None), []);
+}
+
+#[test]
+fn a_click_on_a_selected_table_chooses_a_cell() {
+    let (mut editor, view) = with_table();
+    let point = at_share(&editor, 0.5, 0.75);
+    let before = frame(&editor);
+
+    editor.press(view, point);
+    editor.release();
+
+    assert_eq!(editor.cell(), Some((1, 1)));
+    assert_eq!(frame(&editor), before);
+}
+
+#[test]
+fn a_drag_moves_the_table_and_chooses_nothing() {
+    let (mut editor, view) = with_table();
+    let before = frame(&editor);
+
+    editor.press(view, at_share(&editor, 0.5, 0.75));
+    editor.drag(view, 40.0, 0.0, false);
+    editor.release();
+
+    assert_eq!(editor.cell(), None);
+    assert!(frame(&editor).x > before.x);
+}
+
+#[test]
+fn a_line_between_columns_is_dragged() {
+    let (mut editor, view) = with_table();
+    let point = at_share(&editor, 1.0 / 3.0, 0.25);
+    assert_eq!(
+        editor.hover(view, point),
+        Hover::Side(Direction::Horizontal)
+    );
+    let width = frame(&editor).width;
+
+    editor.press(view, point);
+    editor.drag(view, view.pixels(mm(3.0)), 0.0, false);
+    editor.release();
+
+    let sizes = table(&editor).sizes(Axis::Column, width);
+    assert!(sizes[0] > sizes[1], "{sizes:?}");
+    assert_eq!(frame(&editor).width, width);
+    editor.undo();
+    let sizes = table(&editor).sizes(Axis::Column, width);
+    assert!(sizes[0].um().abs_diff(sizes[1].um()) <= 1, "{sizes:?}");
+}
+
+#[test]
+fn rows_and_columns_change_around_the_chosen_cell() {
+    let (mut editor, _) = with_table();
+    editor.select_cell(Some((0, 1)));
+    editor.set_cell_text("B".into());
+    let height = frame(&editor).height;
+
+    editor.change_table(TableCommand::InsertColumnLeft);
+    assert_eq!(editor.cell(), Some((0, 2)));
+    assert_eq!(table(&editor).cell_at(0, 2).expect("a cell").text, "B");
+
+    editor.change_table(TableCommand::RemoveRow);
+    assert_eq!(table(&editor).count(Axis::Row), 1);
+    assert!(frame(&editor).height < height);
+    assert!(!editor.can_change_table(TableCommand::RemoveRow));
+}
+
+#[test]
+fn a_table_does_not_grow_past_the_margins() {
+    let (mut editor, _) = with_table();
+    editor.select_cell(Some((0, 0)));
+    let room = editor.document().expect("open").content_area();
+
+    editor.change_table(TableCommand::InsertColumnRight);
+    editor.change_table(TableCommand::InsertColumnRight);
+
+    assert!(frame(&editor).right() <= room.right());
+    assert_eq!(table(&editor).count(Axis::Column), 5);
+}
+
+#[test]
+fn a_column_width_changes_the_width_of_the_table() {
+    let (mut editor, _) = with_table();
+    editor.select_cell(Some((0, 0)));
+    let width = frame(&editor).width;
+
+    editor.set_track(Axis::Column, mm(5.0));
+
+    assert_eq!(frame(&editor).width, width - mm(10.0));
+}
+
+#[test]
+fn typing_in_two_cells_makes_two_steps() {
+    let (mut editor, _) = with_table();
+    for (cell, text) in [((0, 0), "A"), ((0, 1), "B")] {
+        editor.select_cell(Some(cell));
+        editor.set_cell_text(text.into());
+    }
+
+    editor.undo();
+
+    let table = table(&editor);
+    assert_eq!(table.cell_at(0, 0).expect("a cell").text, "A");
+    assert_eq!(table.cell_at(0, 1).expect("a cell").text, "");
 }

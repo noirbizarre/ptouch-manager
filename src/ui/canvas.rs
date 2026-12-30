@@ -12,11 +12,11 @@ use gtk::{graphene, gsk};
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::text::TextRenderer;
 
-use super::in_place::InPlace;
+use super::in_place::{self, InPlace};
 use super::inspector;
 use super::store::Store;
 use crate::document::{
-    Color, Content, Document, Length, Media, Object, ObjectId, Orientation, ShapeKind,
+    Color, Content, Document, Length, Media, Object, ObjectId, Orientation, Position, ShapeKind,
 };
 use crate::editor::drag::{self, Handle};
 use crate::editor::view::{PADDING, Point, View, Zoom};
@@ -122,6 +122,8 @@ struct Anchor {
 /// The picture of an object, and what it was made from.
 struct Drawn {
     content: Content,
+    /// The cell left blank, being typed.
+    blank: Option<Position>,
     size: (Length, Length),
     /// `None` when the object cannot be drawn.
     texture: Option<gdk::Texture>,
@@ -333,6 +335,12 @@ impl Canvas {
             self,
             move |_, presses, x, y| {
                 if presses == 2 && !canvas.in_text(Point { x, y }) {
+                    if let Some(view) = canvas.view() {
+                        // The release that chooses the cell comes later.
+                        canvas
+                            .editor()
+                            .update(|editor| editor.select_cell_at(view, Point { x, y }));
+                    }
                     // After the press itself, which gives the canvas the focus.
                     glib::idle_add_local_once(glib::clone!(
                         #[weak]
@@ -451,6 +459,13 @@ impl Canvas {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_, key, _, modifiers| {
+                let tab = matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab);
+                if tab {
+                    let back = key == gdk::Key::ISO_Left_Tab
+                        || modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+                    canvas.type_next_cell(!back);
+                    return glib::Propagation::Stop;
+                }
                 // Enter alone starts a new line.
                 let done = key == gdk::Key::Escape
                     || (matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
@@ -484,8 +499,44 @@ impl Canvas {
         let _ = self.imp().in_place.set(in_place);
     }
 
-    /// Type the selected text on the label. `false` when it is not a text.
+    /// What is being typed on the label.
+    fn typing(&self) -> Option<in_place::Target> {
+        self.imp().in_place.get().and_then(|typed| typed.target())
+    }
+
+    /// Type in the cell that follows, and end the typing past the last one.
+    fn type_next_cell(&self, forward: bool) {
+        let editor = self.editor().snapshot();
+        let next =
+            self.typing()
+                .and_then(|(id, cell)| match &editor.document()?.object(id)?.content {
+                    Content::Table(table) => table.next(cell?, forward),
+                    _ => None,
+                });
+        self.stop_typing();
+        match next {
+            Some(cell) => {
+                self.editor()
+                    .update(|editor| editor.select_cell(Some(cell)));
+                self.type_text();
+            }
+            None => {
+                self.grab_focus();
+            }
+        }
+    }
+
+    /// Type the selected text on the label, or the chosen cell of a table, the
+    /// first one without a choice. `false` when there is no text to type.
     pub(super) fn type_text(&self) -> bool {
+        let table = matches!(
+            self.editor().snapshot().selected().map(|o| &o.content),
+            Some(Content::Table(_))
+        );
+        if table && self.editor().snapshot().cell().is_none() {
+            self.editor()
+                .update(|editor| editor.select_cell(Some((0, 0))));
+        }
         let editor = self.editor().snapshot();
         let started = self
             .imp()
@@ -537,13 +588,31 @@ impl Canvas {
 
     fn place_text(&self) {
         let editor = self.editor().snapshot();
-        if let Some(in_place) = self.imp().in_place.get()
-            && let Some(id) = in_place.object()
-            && let Some(view) = self.view()
-            && let Some(object) = editor.document().and_then(|document| document.object(id))
+        let Some(in_place) = self.imp().in_place.get() else {
+            return;
+        };
+        let Some(target) = in_place.target() else {
+            return;
+        };
+        let (Some(view), Some(mut typed)) = (self.view(), in_place::typed(&editor, target)) else {
+            return;
+        };
+        // The cells of a table share a size, which the field cannot find alone.
+        if typed.text.size.is_none()
+            && let Some(object) = editor.selected()
+            && let Content::Table(table) = &object.content
         {
-            in_place.place(view, object);
+            let mut renderer = self.imp().renderer.borrow_mut();
+            typed.text.size = Document::table_font_size(
+                table,
+                object.frame.width,
+                object.frame.height,
+                renderer.get_or_insert_with(TextRenderer::new),
+            )
+            .ok()
+            .flatten();
         }
+        in_place.place(view, &typed);
     }
 
     /// Edit the content of the selection.
@@ -567,11 +636,7 @@ impl Canvas {
     /// The keyboard equivalent of selecting, moving and resizing.
     pub(super) fn key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
         // Keys the text being typed did not use are not commands on objects.
-        let typing = self
-            .imp()
-            .in_place
-            .get()
-            .is_some_and(|typed| typed.object().is_some());
+        let typing = self.typing().is_some();
         // Those are the shortcuts of the window.
         if typing || modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
@@ -589,7 +654,7 @@ impl Canvas {
             gdk::Key::Return | gdk::Key::KP_Enter => {
                 let text = matches!(
                     self.editor().snapshot().selected().map(|o| &o.content),
-                    Some(Content::Text(_) | Content::Code(_))
+                    Some(Content::Text(_) | Content::Code(_) | Content::Table(_))
                 );
                 if text {
                     self.edit_text();
@@ -598,6 +663,10 @@ impl Canvas {
             }
             gdk::Key::Menu => self.menu_at_selection(),
             gdk::Key::F10 if shift => self.menu_at_selection(),
+            gdk::Key::Escape if self.editor().snapshot().cell().is_some() => {
+                self.editor().update(|editor| editor.select_cell(None));
+                true
+            }
             gdk::Key::Escape => {
                 let selected = self.editor().snapshot().selected().is_some();
                 if selected {
@@ -669,26 +738,35 @@ impl Canvas {
     fn prepare(&self, document: &Document, editor: &Editor) {
         let mut drawn = self.imp().drawn.borrow_mut();
         drawn.retain(|id, _| document.object(*id).is_some());
+        let target = self.typing();
         for object in document.objects() {
             let size = (object.frame.width, object.frame.height);
+            let blank = target
+                .filter(|(id, _)| *id == object.id())
+                .and_then(|(_, cell)| cell);
             if drawn.get(&object.id()).is_some_and(|old| {
                 // While a text is resized, its picture is stretched rather than
                 // fitted again at every motion of the pointer.
-                old.content == object.content && (old.size == size || editor.resizing(object.id()))
+                old.content == object.content
+                    && old.blank == blank
+                    && (old.size == size || editor.resizing(object.id()))
             }) {
                 continue;
             }
             let mut renderer = self.imp().renderer.borrow_mut();
+            let renderer = renderer.get_or_insert_with(TextRenderer::new);
+            let without = blank.and_then(|cell| without_text(object, cell, renderer));
             let texture = picture(
-                object,
+                without.as_ref().unwrap_or(object),
                 document.background,
                 Media::for_width(document.width).map_or(PRINT_DPI, |media| media.dpi),
-                renderer.get_or_insert_with(TextRenderer::new),
+                renderer,
             );
             drawn.insert(
                 object.id(),
                 Drawn {
                     content: object.content.clone(),
+                    blank,
                     size,
                     texture,
                 },
@@ -710,18 +788,22 @@ impl Canvas {
         draw_print_area(snapshot, view, document);
         outline(snapshot, &tape, 1.0, &rgb(119, 118, 123, 1.0));
         draw_margins(snapshot, view, document);
-        let typed = self.imp().in_place.get().and_then(|typed| typed.object());
+        let typing = self.typing();
         for object in document.objects() {
             // The field shows it instead.
-            if Some(object.id()) != typed {
+            // A table still shows its lines and other cells.
+            if typing != Some((object.id(), None)) {
                 self.draw_object(snapshot, view, object);
             }
         }
         // No handles while typing: they would be in the way of the pointer.
-        if let Some(object) = editor.selected()
-            && typed.is_none()
-        {
-            draw_selection(snapshot, view, object);
+        if let Some(object) = editor.selected() {
+            if typing.is_none() {
+                draw_selection(snapshot, view, object);
+            }
+            if let Some(cell) = editor.cell() {
+                draw_cell(snapshot, view, object, cell);
+            }
         }
         if self.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE) {
             let ring = graphene::Rect::new(
@@ -798,6 +880,31 @@ impl Canvas {
     }
 }
 
+/// Mark the chosen cell of a table.
+fn draw_cell(snapshot: &gtk::Snapshot, view: View, object: &Object, (row, column): Position) {
+    let Content::Table(table) = &object.content else {
+        return;
+    };
+    let Some(cell) = table.cell_at(row, column) else {
+        return;
+    };
+    let frame = object.frame;
+    let (left, top, width, height) = table.cell_bounds(cell, frame.width, frame.height);
+    let center = view.to_screen(frame.x + frame.width.half(), frame.y + frame.height.half());
+    let pixels = |length| view.pixels(length) as f32;
+    let bounds = graphene::Rect::new(
+        pixels(left) - pixels(frame.width) / 2.0,
+        pixels(top) - pixels(frame.height) / 2.0,
+        pixels(width),
+        pixels(height),
+    );
+    snapshot.save();
+    snapshot.translate(&graphene::Point::new(center.x as f32, center.y as f32));
+    snapshot.rotate(f32::from(object.rotation.degrees()));
+    outline(snapshot, &bounds, 3.0, &accent());
+    snapshot.restore();
+}
+
 /// The CSS name of the cursor, `None` being the usual arrow.
 fn cursor_name(hover: Hover) -> Option<&'static str> {
     match hover {
@@ -827,12 +934,31 @@ pub(super) fn kind(object: &Object) -> &'static str {
         Content::Line(_) => "Line",
         Content::Frame(_) => "Frame",
         Content::Code(ref code) => inspector::code::name(code.symbology),
+        Content::Table(_) => "Table",
         Content::Shape(shape) => match shape.kind {
             ShapeKind::Rectangle => "Rectangle",
             ShapeKind::Ellipse => "Ellipse",
             ShapeKind::Triangle => "Triangle",
         },
     }
+}
+
+/// The table without the text of a cell, the others keeping their size.
+fn without_text(object: &Object, cell: Position, renderer: &mut TextRenderer) -> Option<Object> {
+    let Content::Table(table) = &object.content else {
+        return None;
+    };
+    let mut table = table.clone();
+    if table.size.is_none() {
+        let (width, height) = (object.frame.width, object.frame.height);
+        table.size = Document::table_font_size(&table, width, height, renderer)
+            .ok()
+            .flatten();
+    }
+    table.set_cell_text(cell, String::new());
+    let mut object = object.clone();
+    object.content = Content::Table(table);
+    Some(object)
 }
 
 /// The resolution of most printers, for a label of an unknown tape.

@@ -1,5 +1,5 @@
 //! The properties inspector. It shows the settings of what is selected: the
-//! label when nothing is, then those of the text, image, line, shape, frame or code.
+//! label when nothing is, then those of the text, image, line, shape, frame, code or table.
 //!
 //! Every group follows the editor and changes it. So that showing a value is not
 //! taken for an edit, a group ignores its widgets while it sets them, and sets
@@ -13,6 +13,7 @@ mod label;
 mod printer;
 mod problems;
 mod stroke;
+mod table;
 mod text;
 
 use std::cell::Cell;
@@ -38,6 +39,7 @@ pub(super) struct Inspector {
     pub(super) stroke: stroke::Group,
     pub(super) frame: frame::Group,
     pub(super) code: code::Group,
+    pub(super) table: table::Group,
     pub(super) geometry: geometry::Group,
     pub(super) problems: problems::Group,
 }
@@ -49,6 +51,7 @@ pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspecto
     let stroke = stroke::build(editor);
     let frame = frame::build(editor);
     let code = code::build(editor);
+    let table = table::build(editor);
     let geometry = geometry::build(editor);
     let problems = problems::build(editor);
 
@@ -61,6 +64,8 @@ pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspecto
         &stroke.group,
         &frame.group,
         &code.group,
+        &table.group,
+        &table.cell,
         &geometry.group,
     ] {
         page.add(group);
@@ -78,6 +83,7 @@ pub(super) fn build(controller: &Controller, editor: &Store<Editor>) -> Inspecto
         stroke,
         frame,
         code,
+        table,
         geometry,
         problems,
     }

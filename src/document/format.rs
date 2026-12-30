@@ -87,8 +87,8 @@ mod tests {
     use super::*;
     use crate::document::tests::{mm, rect, text};
     use crate::document::{
-        Code, Content, Correction, Fill, Frame, FrameKind, Image, Length, Line, Orientation,
-        Pattern, Rotation, Shape, ShapeKind, Symbology,
+        Axis, Code, Content, Correction, Fill, Frame, FrameKind, Image, Length, Line, Orientation,
+        Pattern, Rotation, Shape, ShapeKind, Symbology, Table,
     };
 
     fn label() -> Document {
@@ -174,6 +174,20 @@ mod tests {
 
         assert_eq!(Document::from_json(&json).expect("readable"), document);
         assert!(json.contains(r#""symbology": "data_matrix""#));
+    }
+
+    #[test]
+    fn a_table_is_read_back_as_it_was_written() {
+        let mut table = Table::new(2, 3);
+        table.set_cell_text((0, 0), "Port 1".into());
+        table.merge((1, 0), Axis::Column);
+        table.bold = true;
+        let mut document = label();
+        document.add(rect(1.0, 1.0, 30.0, 8.0), Content::Table(table));
+
+        let json = document.to_json().expect("serializable");
+
+        assert_eq!(Document::from_json(&json).expect("readable"), document);
     }
 
     #[test]
