@@ -1,6 +1,7 @@
 //! The main window: header bar, empty state, editor areas and how they adapt
 //! to the window width.
 
+use crate::i18n::fl;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -55,13 +56,13 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     let title = adw::WindowTitle::new(APP_NAME, "");
     let inspector_button = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-right-symbolic")
-        .tooltip_text("Properties (F9)")
+        .tooltip_text(fl!("properties-f9"))
         // There are no properties to show until a label is open.
         .visible(false)
         .build();
-    inspector_button.update_property(&[gtk::accessible::Property::Label("Properties")]);
+    inspector_button.update_property(&[gtk::accessible::Property::Label(&fl!("properties"))]);
     let printing = gtk::Spinner::builder().visible(false).build();
-    printing.update_property(&[gtk::accessible::Property::Label("Printing")]);
+    printing.update_property(&[gtk::accessible::Property::Label(&fl!("printing-indicator"))]);
     let header = header(&title, &inspector_button, &printing);
 
     let palette = palette::build();
@@ -199,10 +200,10 @@ fn add_print_action(
                         match result {
                             Ok(()) if close_after.get() => window.close(),
                             Ok(()) if copies == 1 => {
-                                toasts.add_toast(adw::Toast::new("Label printed"));
+                                toasts.add_toast(adw::Toast::new(&fl!("label-printed")));
                             }
                             Ok(()) => {
-                                let title = format!("{copies} labels printed");
+                                let title = fl!("copies-label-printed", copies = copies);
                                 toasts.add_toast(adw::Toast::new(&title));
                             }
                             Err(problem) => {
@@ -236,9 +237,7 @@ fn add_print_action(
                 return glib::Propagation::Proceed;
             }
             close_after.set(true);
-            toasts.add_toast(adw::Toast::new(
-                "The window closes when the label is printed",
-            ));
+            toasts.add_toast(adw::Toast::new(&fl!("the-window-closes-when-the-label-is")));
             glib::Propagation::Stop
         }
     ));
@@ -266,18 +265,21 @@ fn add_print_action(
 /// A failure stays on screen until it is read.
 fn report(window: &adw::ApplicationWindow, problem: &Problem, confirmed: u8, copies: u8) {
     let heading = match problem {
-        Problem::Unconfirmed => "Check the Printer",
-        _ => "Printing Failed",
+        Problem::Unconfirmed => &fl!("check-the-printer"),
+        _ => &fl!("printing-failed-title"),
     };
     // So that the user knows how many are left to print.
-    let printed = if confirmed > 0 {
-        format!("{confirmed} of {copies} copies were printed. ")
-    } else {
-        String::new()
-    };
-    let body = format!("{printed}{}", problem.advice());
+    let mut body = problem.advice();
+    if confirmed > 0 {
+        let printed = fl!(
+            "confirmed-of-copies-copy-was-printed",
+            confirmed = confirmed.to_string(),
+            copies = copies
+        );
+        body = format!("{printed} {body}");
+    }
     let dialog = adw::AlertDialog::new(Some(heading), Some(&body));
-    dialog.add_response("close", "_Close");
+    dialog.add_response("close", &fl!("close-mnemonic"));
     dialog.present(Some(window));
 }
 
@@ -313,21 +315,26 @@ fn canvas_area(canvas: &Canvas) -> gtk::Overlay {
         .margin_bottom(12)
         .build();
     for (icon, name, shortcut, action) in [
-        ("zoom-out-symbolic", "Zoom Out", "Ctrl+-", "win.zoom-out"),
+        (
+            "zoom-out-symbolic",
+            fl!("zoom-out"),
+            "Ctrl+-",
+            "win.zoom-out",
+        ),
         (
             "zoom-fit-best-symbolic",
-            "Fit Label",
+            fl!("fit-label"),
             "Ctrl+0",
             "win.zoom-fit",
         ),
-        ("zoom-in-symbolic", "Zoom In", "Ctrl++", "win.zoom-in"),
+        ("zoom-in-symbolic", fl!("zoom-in"), "Ctrl++", "win.zoom-in"),
     ] {
         let button = gtk::Button::builder()
             .icon_name(icon)
             .tooltip_text(format!("{name} ({shortcut})"))
             .action_name(action)
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(name)]);
+        button.update_property(&[gtk::accessible::Property::Label(&name)]);
         zoom.append(&button);
     }
     let overlay = gtk::Overlay::builder().child(&scrolled).build();
@@ -521,8 +528,8 @@ fn add_image_actions(
     toasts: &adw::ToastOverlay,
 ) {
     for (name, title, replace) in [
-        ("add-image", "Add Image", false),
-        ("replace-image", "Replace Image", true),
+        ("add-image", fl!("add-image"), false),
+        ("replace-image", fl!("replace-image"), true),
     ] {
         let action = gio::SimpleAction::new(name, None);
         action.connect_activate(glib::clone!(
@@ -536,13 +543,13 @@ fn add_image_actions(
             editing,
             move |_, _| {
                 let images = gtk::FileFilter::new();
-                images.set_name(Some("Images"));
+                images.set_name(Some(&fl!("images")));
                 images.add_pixbuf_formats();
                 images.add_mime_type("image/svg+xml");
                 let filters = gio::ListStore::new::<gtk::FileFilter>();
                 filters.append(&images);
                 let dialog = gtk::FileDialog::builder()
-                    .title(title)
+                    .title(title.as_str())
                     .modal(true)
                     .filters(&filters)
                     .build();
@@ -682,7 +689,7 @@ fn show_label(
             }
             let name = editor
                 .file()
-                .map_or_else(|| "Untitled Label".to_owned(), file_name);
+                .map_or_else(|| fl!("untitled-label"), file_name);
             let mark = if editor.modified() { "• " } else { "" };
             title.set_title(&format!("{mark}{name}"));
         }
@@ -723,8 +730,8 @@ fn show_printer(printers: &Controller, title: &adw::WindowTitle, banner: &adw::B
 fn subtitle(printers: &Printers) -> String {
     match printers.selected() {
         Some(printer) => format!("{} · {}", printer.model, printer.state.summary()),
-        None if printers.list().is_empty() => "No printer".to_owned(),
-        None => "No printer selected".to_owned(),
+        None if printers.list().is_empty() => fl!("no-printer"),
+        None => fl!("no-printer-selected"),
     }
 }
 
@@ -744,34 +751,43 @@ fn header(
 ) -> adw::HeaderBar {
     let new = gtk::Button::builder()
         .icon_name("document-new-symbolic")
-        .tooltip_text("New Label (Ctrl+N)")
+        .tooltip_text(fl!("new-label-ctrl-n"))
         .action_name("win.new")
         .build();
-    new.update_property(&[gtk::accessible::Property::Label("New Label")]);
+    new.update_property(&[gtk::accessible::Property::Label(&fl!("new-label"))]);
 
     let menu = gio::Menu::new();
-    menu.append(Some("_New Label"), Some("win.new"));
-    menu.append(Some("_Open…"), Some("win.open"));
-    menu.append(Some("_Save"), Some("win.save"));
-    menu.append(Some("Save _As…"), Some("win.save-as"));
-    menu.append(Some("_Undo"), Some("win.undo"));
-    menu.append(Some("Re_do"), Some("win.redo"));
-    menu.append(Some("_Properties"), Some("win.toggle-inspector"));
-    menu.append(Some("Zoom _In"), Some("win.zoom-in"));
-    menu.append(Some("Zoom _Out"), Some("win.zoom-out"));
-    menu.append(Some("_Fit Label"), Some("win.zoom-fit"));
-    menu.append(Some("_Refresh Printers"), Some("win.refresh-printers"));
-    menu.append(Some("_About P-Touch Manager"), Some("win.about"));
+    menu.append(Some(&fl!("new-label-mnemonic")), Some("win.new"));
+    menu.append(Some(&fl!("open-mnemonic")), Some("win.open"));
+    menu.append(Some(&fl!("save-mnemonic")), Some("win.save"));
+    menu.append(Some(&fl!("save-as-mnemonic")), Some("win.save-as"));
+    menu.append(Some(&fl!("undo-mnemonic")), Some("win.undo"));
+    menu.append(Some(&fl!("redo-mnemonic")), Some("win.redo"));
+    menu.append(
+        Some(&fl!("properties-mnemonic")),
+        Some("win.toggle-inspector"),
+    );
+    menu.append(Some(&fl!("zoom-in-mnemonic")), Some("win.zoom-in"));
+    menu.append(Some(&fl!("zoom-out-mnemonic")), Some("win.zoom-out"));
+    menu.append(Some(&fl!("fit-label-mnemonic")), Some("win.zoom-fit"));
+    menu.append(
+        Some(&fl!("refresh-printers-mnemonic")),
+        Some("win.refresh-printers"),
+    );
+    menu.append(
+        Some(&fl!("about-p-touch-manager-mnemonic")),
+        Some("win.about"),
+    );
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .tooltip_text("Main Menu (F10)")
+        .tooltip_text(fl!("main-menu-f10"))
         .menu_model(&menu)
         .primary(true)
         .build();
-    menu_button.update_property(&[gtk::accessible::Property::Label("Main Menu")]);
+    menu_button.update_property(&[gtk::accessible::Property::Label(&fl!("main-menu"))]);
 
     let print = gtk::Button::builder()
-        .label("_Print")
+        .label(fl!("print-mnemonic"))
         .use_underline(true)
         .action_name("win.print")
         .css_classes(["suggested-action"])
@@ -789,7 +805,7 @@ fn header(
 
 fn empty_state() -> adw::StatusPage {
     let new = gtk::Button::builder()
-        .label("_New Label")
+        .label(fl!("new-label-mnemonic"))
         .use_underline(true)
         .action_name("win.new")
         .halign(gtk::Align::Center)
@@ -797,7 +813,7 @@ fn empty_state() -> adw::StatusPage {
         .build();
 
     let open = gtk::Button::builder()
-        .label("_Open Label…")
+        .label(fl!("open-label-mnemonic"))
         .use_underline(true)
         .action_name("win.open")
         .halign(gtk::Align::Center)
@@ -809,8 +825,8 @@ fn empty_state() -> adw::StatusPage {
 
     adw::StatusPage::builder()
         .icon_name("document-new-symbolic")
-        .title("No Label Open")
-        .description("Create a label, or open one you saved.")
+        .title(fl!("no-label-open"))
+        .description(fl!("create-a-label-or-open-one-you"))
         .child(&buttons)
         .build()
 }

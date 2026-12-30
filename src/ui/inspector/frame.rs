@@ -1,5 +1,6 @@
 //! The style and sizes of the selected frame.
 
+use crate::i18n::fl;
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
@@ -29,17 +30,21 @@ pub(crate) struct Group {
 }
 
 pub(super) fn build(editor: &Store<Editor>) -> Group {
-    let group = adw::PreferencesGroup::builder().title("Frame").build();
+    let group = adw::PreferencesGroup::builder().title(fl!("frame")).build();
     let names: Vec<_> = FrameKind::ALL.iter().map(|kind| name(*kind)).collect();
-    let style = combo("Style", &names);
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let style = combo(&fl!("style"), &names);
     style.set_factory(Some(&samples()));
     // The same limits as what can be drawn, within reason for a label.
-    let thickness = spin("Thickness (mm)", 0.1, 20.0, 0.1, 1);
-    let corner = spin("Corners (mm)", 0.5, 20.0, 0.5, 1);
-    let background = combo("Background", &["None", "White"]);
+    let thickness = spin(&fl!("thickness-mm"), 0.1, 20.0, 0.1, 1);
+    let corner = spin(&fl!("corners-mm"), 0.5, 20.0, 0.5, 1);
+    let background = combo(
+        &fl!("background"),
+        &[&fl!("background-none"), &fl!("background-white")],
+    );
     let follow = adw::SwitchRow::builder()
-        .title("Follow the Label")
-        .subtitle("Stay inside the margins as the label changes")
+        .title(fl!("follow-the-label"))
+        .subtitle(fl!("stay-inside-the-margins-as-the-label"))
         .build();
     group.add(&style);
     group.add(&thickness);
@@ -124,22 +129,22 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     }
 }
 
-fn name(kind: FrameKind) -> &'static str {
+fn name(kind: FrameKind) -> String {
     match kind {
-        FrameKind::Simple => "Simple",
-        FrameKind::Double => "Double",
-        FrameKind::ThickThin => "Thick and Thin",
-        FrameKind::Rounded => "Rounded",
-        FrameKind::Chamfered => "Chamfered",
-        FrameKind::Notched => "Notched",
-        FrameKind::Brackets => "Brackets",
-        FrameKind::Stitched => "Stitched",
-        FrameKind::CornerStars => "Corner Stars",
-        FrameKind::CornerDiamonds => "Corner Diamonds",
-        FrameKind::CornerScrolls => "Corner Scrolls",
-        FrameKind::PearlBorder => "Pearl Border",
-        FrameKind::Scalloped => "Scalloped",
-        FrameKind::Badge => "Badge",
+        FrameKind::Simple => fl!("simple"),
+        FrameKind::Double => fl!("double"),
+        FrameKind::ThickThin => fl!("thick-and-thin"),
+        FrameKind::Rounded => fl!("rounded"),
+        FrameKind::Chamfered => fl!("chamfered"),
+        FrameKind::Notched => fl!("notched"),
+        FrameKind::Brackets => fl!("brackets"),
+        FrameKind::Stitched => fl!("stitched"),
+        FrameKind::CornerStars => fl!("corner-stars"),
+        FrameKind::CornerDiamonds => fl!("corner-diamonds"),
+        FrameKind::CornerScrolls => fl!("corner-scrolls"),
+        FrameKind::PearlBorder => fl!("pearl-border"),
+        FrameKind::Scalloped => fl!("scalloped"),
+        FrameKind::Badge => fl!("badge"),
     }
 }
 

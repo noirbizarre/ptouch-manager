@@ -6,6 +6,7 @@ use crate::document::{
     Length, Line, Loaded, MAX_TRACKS, Object, ObjectId, Pattern, Rect, Rotation, Shape, ShapeKind,
     Symbology, Table, Text,
 };
+use crate::i18n::fl;
 
 /// The box of a new text, when the label has the room.
 const NEW_TEXT_WIDTH: Length = Length::from_um(20_000);
@@ -276,7 +277,7 @@ impl Editor {
             // On a vertical label the room is tall: a line of text is not.
             let height = room.height.min(width).max(CASCADE);
             let text = Content::Text(Text {
-                content: "Text".into(),
+                content: fl!("text"),
                 ..Text::default()
             });
             added = Some(place(document, centred(room, width, height), text));

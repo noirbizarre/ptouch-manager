@@ -27,6 +27,7 @@ checks is a comment, and it will be violated.
 src/
 ├── main.rs     the ptouch-manager binary, and the logic it runs
 ├── cli.rs      argument types only
+├── i18n.rs     translation with Fluent
 ├── document/   the label, without GTK
 │   ├── mod.rs        the label and the order of its objects
 │   ├── units.rs      physical lengths and rotations
@@ -65,7 +66,9 @@ src/
 │   └── inspector/    one file per group of settings
 └── error.rs    the binary's error type
 tests/
-└── architecture.rs   the module boundaries
+├── architecture.rs   the module boundaries
+└── translations.rs   the texts that must come from a catalog
+i18n/           one catalog per language, see CONTRIBUTING.md
 ```
 
 There is no library crate: nothing here is a public API. Move logic into
@@ -78,6 +81,8 @@ stays centred under the label, and must fit the narrowest window, 360px. The
 tests in `ui/window.rs` cover these widths: extend them when you change the
 layout or an action. Widget tests use
 `#[gtk::test]`, and `mise test:headless` runs them without opening windows.
+
+Every text a user reads comes from a catalog through `fl!`, in every language: see [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
 ## Style
 

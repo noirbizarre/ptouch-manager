@@ -1,13 +1,14 @@
 //! The selected table: the style of its texts and its lines, then the chosen
 //! cell, with its row and column. The texts are typed on the label.
 
+use crate::i18n::fl;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use adw::{glib, gtk};
 
-use super::text::{ALIGNMENTS, DEFAULT_FONT, FIXED_SIZE, list_fonts, show_font};
+use super::text::{ALIGNMENTS, FIXED_SIZE, default_font, list_fonts, show_font};
 use super::{Guard, combo, show_choice, show_length, show_number, spin};
 use crate::document::{Axis, Content, FontSize, Length};
 use crate::editor::{Editor, TableField};
@@ -32,36 +33,43 @@ pub(crate) struct Group {
 }
 
 pub(super) fn build(editor: &Store<Editor>) -> Group {
-    let group = adw::PreferencesGroup::builder().title("Table").build();
-    let font = combo("Font", &[DEFAULT_FONT]);
+    let group = adw::PreferencesGroup::builder().title(fl!("table")).build();
+    let font = combo(&fl!("font"), &[&default_font()]);
     font.set_enable_search(true);
     font.set_expression(Some(gtk::PropertyExpression::new(
         gtk::StringObject::static_type(),
         None::<gtk::Expression>,
         "string",
     )));
-    let fit = adw::SwitchRow::builder().title("Fit to Cells").build();
-    let size = spin("Size (points)", 1.0, 512.0, 1.0, 1);
-    let style = adw::ActionRow::builder().title("Style").build();
+    let fit = adw::SwitchRow::builder().title(fl!("fit-to-cells")).build();
+    let size = spin(&fl!("size-points"), 1.0, 512.0, 1.0, 1);
+    let style = adw::ActionRow::builder().title(fl!("style")).build();
     let [bold, italic, underline] = [
-        ("format-text-bold-symbolic", "Bold"),
-        ("format-text-italic-symbolic", "Italic"),
-        ("format-text-underline-symbolic", "Underline"),
+        ("format-text-bold-symbolic", fl!("bold")),
+        ("format-text-italic-symbolic", fl!("italic")),
+        ("format-text-underline-symbolic", fl!("underline")),
     ]
     .map(|(icon, name)| {
         let button = gtk::ToggleButton::builder()
             .icon_name(icon)
-            .tooltip_text(name)
+            .tooltip_text(&name)
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(name)]);
+        button.update_property(&[gtk::accessible::Property::Label(&name)]);
         style.add_suffix(&button);
         button
     });
-    let align = combo("Alignment", &["Left", "Center", "Right"]);
-    let outer = spin("Border (mm)", 0.0, 5.0, 0.1, 2);
-    let inner = spin("Inner Lines (mm)", 0.0, 5.0, 0.1, 2);
+    let align = combo(
+        &fl!("alignment"),
+        &[
+            &fl!("alignment-left"),
+            &fl!("alignment-center"),
+            &fl!("alignment-right"),
+        ],
+    );
+    let outer = spin(&fl!("border-mm"), 0.0, 5.0, 0.1, 2);
+    let inner = spin(&fl!("inner-lines-mm"), 0.0, 5.0, 0.1, 2);
     group.add(&font);
     group.add(&fit);
     group.add(&size);
@@ -70,62 +78,105 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     group.add(&outer);
     group.add(&inner);
 
-    let cell = adw::PreferencesGroup::builder().title("Cell").build();
-    let column_width = spin("Column Width (mm)", 1.0, 1000.0, 0.5, 1);
-    let row_height = spin("Row Height (mm)", 1.0, 100.0, 0.5, 1);
+    let cell = adw::PreferencesGroup::builder().title(fl!("cell")).build();
+    let column_width = spin(&fl!("column-width-mm"), 1.0, 1000.0, 0.5, 1);
+    let row_height = spin(&fl!("row-height-mm"), 1.0, 100.0, 0.5, 1);
     cell.add(&column_width);
     cell.add(&row_height);
     let rows: Vec<_> = [
         (
-            "Insert Row",
-            &[
-                ("Above", "table-insert-row-above"),
-                ("Below", "table-insert-row-below"),
-            ][..],
+            fl!("insert-row"),
+            vec![
+                (
+                    fl!("insert-row-above-button"),
+                    fl!("insert-row-above"),
+                    "table-insert-row-above",
+                ),
+                (
+                    fl!("insert-row-below-button"),
+                    fl!("insert-row-below"),
+                    "table-insert-row-below",
+                ),
+            ],
         ),
         (
-            "Insert Column",
-            &[
-                ("Left", "table-insert-column-left"),
-                ("Right", "table-insert-column-right"),
-            ][..],
+            fl!("insert-column"),
+            vec![
+                (
+                    fl!("insert-column-left-button"),
+                    fl!("insert-column-on-the-left"),
+                    "table-insert-column-left",
+                ),
+                (
+                    fl!("insert-column-right-button"),
+                    fl!("insert-column-on-the-right"),
+                    "table-insert-column-right",
+                ),
+            ],
         ),
         (
-            "Delete",
-            &[
-                ("Row", "table-remove-row"),
-                ("Column", "table-remove-column"),
-            ][..],
+            fl!("table-delete"),
+            vec![
+                (
+                    fl!("delete-row-button"),
+                    fl!("delete-row"),
+                    "table-remove-row",
+                ),
+                (
+                    fl!("delete-column-button"),
+                    fl!("delete-column"),
+                    "table-remove-column",
+                ),
+            ],
         ),
         (
-            "Merge",
-            &[
-                ("Right", "table-merge-right"),
-                ("Down", "table-merge-down"),
-                ("Split", "table-split"),
-            ][..],
+            fl!("merge"),
+            vec![
+                (
+                    fl!("merge-right-button"),
+                    fl!("merge-with-the-cells-on-the-right"),
+                    "table-merge-right",
+                ),
+                (
+                    fl!("merge-down-button"),
+                    fl!("merge-with-the-cells-below"),
+                    "table-merge-down",
+                ),
+                (
+                    fl!("merge-split-button"),
+                    fl!("split-the-cell"),
+                    "table-split",
+                ),
+            ],
         ),
         (
-            "Make Equal",
-            &[
-                ("Rows", "table-equalize-rows"),
-                ("Columns", "table-equalize-columns"),
-            ][..],
+            fl!("make-equal"),
+            vec![
+                (
+                    fl!("equalize-rows-button"),
+                    fl!("make-rows-equal"),
+                    "table-equalize-rows",
+                ),
+                (
+                    fl!("equalize-columns-button"),
+                    fl!("make-columns-equal"),
+                    "table-equalize-columns",
+                ),
+            ],
         ),
     ]
     .into_iter()
     .map(|(title, buttons)| {
         let row = adw::ActionRow::builder().title(title).build();
-        for (label, action) in buttons {
+        for (label, name, action) in &buttons {
             let button = gtk::Button::builder()
-                .label(*label)
+                .label(label)
                 .action_name(format!("win.{action}"))
                 .valign(gtk::Align::Center)
                 .css_classes(["flat"])
                 .build();
             // "Above" alone does not say what it does.
-            let name = format!("{title} {label}");
-            button.update_property(&[gtk::accessible::Property::Label(&name)]);
+            button.update_property(&[gtk::accessible::Property::Label(name)]);
             row.add_suffix(&button);
         }
         cell.add(&row);
@@ -156,7 +207,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 return;
             };
             let name = name.string();
-            set(TableField::Font(if name == DEFAULT_FONT {
+            set(TableField::Font(if name == default_font().as_str() {
                 String::new()
             } else {
                 name.into()
@@ -261,8 +312,12 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 widget.set_visible(position.is_some());
             }
             cell.set_description(Some(&match position {
-                Some((row, column)) => format!("Row {}, column {}", row + 1, column + 1),
-                None => "Click a cell to change it.".into(),
+                Some((row, column)) => fl!(
+                    "row-row-column-column",
+                    row = (row + 1).to_string(),
+                    column = (column + 1).to_string()
+                ),
+                None => fl!("click-a-cell-to-change-it"),
             }));
             chosen.replace(table.font.clone());
             guard.show(|| {

@@ -1,5 +1,6 @@
 //! Label files on disk. Their content is described in `format.rs`.
 
+use crate::i18n::fl;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -19,10 +20,13 @@ const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Error, Diagnostic)]
 pub(crate) enum FileError {
-    #[error("cannot read {name}: {source}")]
+    #[error("{}", crate::i18n::fl!("document-file-read", name = .name.to_string(), source = .source.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::file_read),
-        help("Check that the file still exists and that you can open it.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-file-read-help")
+        )
     )]
     Read {
         name: String,
@@ -30,10 +34,13 @@ pub(crate) enum FileError {
         source: std::io::Error,
     },
 
-    #[error("cannot save {name}: {source}")]
+    #[error("{}", crate::i18n::fl!("document-file-write", name = .name.to_string(), source = .source.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::file_write),
-        help("Check the free space and your rights on the folder, or save the label elsewhere.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-file-write-help")
+        )
     )]
     Write {
         name: String,
@@ -41,7 +48,7 @@ pub(crate) enum FileError {
         source: std::io::Error,
     },
 
-    #[error("{name}: {source}")]
+    #[error("{}", crate::i18n::fl!("document-file-format", name = .name.to_string(), source = .source.to_string()))]
     #[diagnostic(code(ptouch_manager::document::file_format))]
     Format {
         name: String,
@@ -88,9 +95,9 @@ pub(crate) fn load(path: &Path) -> Result<Document, FileError> {
         .read_to_string(&mut json)
         .map_err(read)?;
     if json.len() as u64 > MAX_BYTES {
-        return Err(read(std::io::Error::other(
-            "the file is larger than 256 MB",
-        )));
+        return Err(read(std::io::Error::other(fl!(
+            "the-file-is-larger-than-256-mb"
+        ))));
     }
     Document::from_json(&json).map_err(|source| FileError::Format { name, source })
 }

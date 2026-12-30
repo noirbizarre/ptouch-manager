@@ -1,6 +1,7 @@
 //! The type, content and settings of the selected barcode or two-dimensional
 //! code. What is wrong with them is listed with the problems of the label.
 
+use crate::i18n::fl;
 use adw::glib;
 use adw::prelude::*;
 
@@ -33,14 +34,23 @@ pub(crate) struct Group {
 pub(super) fn build(editor: &Store<Editor>) -> Group {
     let group = adw::PreferencesGroup::new();
     let names: Vec<_> = Symbology::ALL.iter().map(|kind| name(*kind)).collect();
-    let symbology = combo("Type", &names);
-    let data = adw::EntryRow::builder().title("Content").build();
-    let quiet_zone = switch("Blank Zone");
-    quiet_zone.set_subtitle("Helps scanners, but makes the code smaller");
-    let caption = switch("Text Under the Bars");
-    let check_digit = switch("Check Digit");
-    let bearer_bars = switch("Bars Above and Below");
-    let correction = combo("Error Correction", &["Low", "Medium", "Quartile", "High"]);
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let symbology = combo(&fl!("type"), &names);
+    let data = adw::EntryRow::builder().title(fl!("content")).build();
+    let quiet_zone = switch(&fl!("blank-zone"));
+    quiet_zone.set_subtitle(&fl!("helps-scanners-but-makes-the-code-smaller"));
+    let caption = switch(&fl!("text-under-the-bars"));
+    let check_digit = switch(&fl!("check-digit"));
+    let bearer_bars = switch(&fl!("bars-above-and-below"));
+    let correction = combo(
+        &fl!("error-correction"),
+        &[
+            &fl!("error-correction-low"),
+            &fl!("error-correction-medium"),
+            &fl!("error-correction-quartile"),
+            &fl!("error-correction-high"),
+        ],
+    );
     group.add(&symbology);
     group.add(&data);
     group.add(&caption);
@@ -122,10 +132,10 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
             });
             group.set_visible(code.is_some());
             let Some(code) = code else { return };
-            group.set_title(if code.symbology.two_dimensional() {
-                "Two-Dimensional Code"
+            group.set_title(&if code.symbology.two_dimensional() {
+                fl!("two-dimensional-code")
             } else {
-                "Barcode"
+                fl!("barcode")
             });
             caption.set_visible(!code.symbology.two_dimensional());
             check_digit.set_visible(code.symbology == Symbology::Code39);
@@ -168,17 +178,17 @@ fn switch(title: &str) -> adw::SwitchRow {
     adw::SwitchRow::builder().title(title).build()
 }
 
-pub(crate) fn name(symbology: Symbology) -> &'static str {
+pub(crate) fn name(symbology: Symbology) -> String {
     match symbology {
-        Symbology::QrCode => "QR Code",
-        Symbology::DataMatrix => "Data Matrix",
-        Symbology::Code128 => "Code 128",
-        Symbology::Code39 => "Code 39",
-        Symbology::Code93 => "Code 93",
-        Symbology::Ean13 => "EAN-13",
-        Symbology::Ean8 => "EAN-8",
-        Symbology::UpcA => "UPC-A",
-        Symbology::Itf => "ITF (2 of 5)",
-        Symbology::Codabar => "Codabar",
+        Symbology::QrCode => fl!("qr-code"),
+        Symbology::DataMatrix => "Data Matrix".into(),
+        Symbology::Code128 => "Code 128".into(),
+        Symbology::Code39 => "Code 39".into(),
+        Symbology::Code93 => "Code 93".into(),
+        Symbology::Ean13 => "EAN-13".into(),
+        Symbology::Ean8 => "EAN-8".into(),
+        Symbology::UpcA => "UPC-A".into(),
+        Symbology::Itf => fl!("itf-2-of-5"),
+        Symbology::Codabar => "Codabar".into(),
     }
 }

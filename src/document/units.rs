@@ -15,6 +15,7 @@
 //! Font sizes are the exception: a [`FontSize`] is a whole number of tenths of a
 //! point, because 12 points are not a whole number of micrometres.
 
+use crate::i18n::fl;
 use std::ops::{Add, Sub};
 
 use serde::{Deserialize, Serialize};
@@ -92,7 +93,12 @@ impl Sub for Length {
 /// Millimetres without trailing zeros, for messages and the interface.
 impl std::fmt::Display for Length {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} mm", self.mm())
+        // French writes "3,5 mm".
+        let number = self
+            .mm()
+            .to_string()
+            .replace('.', &fl!("decimal-separator"));
+        write!(f, "{number} mm")
     }
 }
 

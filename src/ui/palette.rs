@@ -1,5 +1,6 @@
 //! The tool palette: the objects that can be added to a label.
 
+use crate::i18n::fl;
 use adw::gtk;
 use adw::prelude::*;
 
@@ -13,19 +14,27 @@ pub(super) fn build() -> gtk::Box {
         .margin_start(6)
         .margin_end(6)
         .build();
-    palette.append(&tool("insert-text-symbolic", "Add Text", "win.add-text"));
-    palette.append(&tool("insert-image-symbolic", "Add Image", "win.add-image"));
+    palette.append(&tool(
+        "insert-text-symbolic",
+        &fl!("add-text"),
+        "win.add-text",
+    ));
+    palette.append(&tool(
+        "insert-image-symbolic",
+        &fl!("add-image"),
+        "win.add-image",
+    ));
     for (icon, name, action) in [
-        (Icon::Line, "Add Line", "win.add-line"),
-        (Icon::Rectangle, "Add Rectangle", "win.add-rectangle"),
-        (Icon::Ellipse, "Add Ellipse", "win.add-ellipse"),
-        (Icon::Triangle, "Add Triangle", "win.add-triangle"),
-        (Icon::Frame, "Add Frame", "win.add-frame"),
-        (Icon::Table, "Add Table", "win.add-table"),
-        (Icon::Barcode, "Add Barcode", "win.add-barcode"),
-        (Icon::QrCode, "Add QR Code", "win.add-qr-code"),
+        (Icon::Line, fl!("add-line"), "win.add-line"),
+        (Icon::Rectangle, fl!("add-rectangle"), "win.add-rectangle"),
+        (Icon::Ellipse, fl!("add-ellipse"), "win.add-ellipse"),
+        (Icon::Triangle, fl!("add-triangle"), "win.add-triangle"),
+        (Icon::Frame, fl!("add-frame"), "win.add-frame"),
+        (Icon::Table, fl!("add-table"), "win.add-table"),
+        (Icon::Barcode, fl!("add-barcode"), "win.add-barcode"),
+        (Icon::QrCode, fl!("add-qr-code"), "win.add-qr-code"),
     ] {
-        palette.append(&button(&drawn(icon), name, action));
+        palette.append(&button(&drawn(icon), &name, action));
     }
     palette
 }

@@ -1,6 +1,7 @@
 //! Barcodes and two-dimensional codes: what each type accepts, how many modules
 //! it takes and its dots, as `ptouch-render` draws them.
 
+use crate::i18n::fl;
 use std::cell::RefCell;
 
 use ptouch_render::barcode::{BarcodeSpec, BarcodeSymbology, QrEccLevel};
@@ -56,18 +57,18 @@ impl Symbology {
     }
 
     /// What the content may be, for the user whose content was refused.
-    pub(crate) fn accepted(self) -> &'static str {
+    pub(crate) fn accepted(self) -> String {
         match self {
-            Self::QrCode => "Shorten the content, or lower the error correction.",
-            Self::DataMatrix => "Shorten the content.",
-            Self::Code128 => "Code 128 takes unaccented letters, digits and punctuation.",
-            Self::Code39 => "Code 39 takes letters, digits, spaces and - . $ / + %.",
-            Self::Code93 => "Code 93 takes letters, digits, spaces and - . $ / + %.",
-            Self::Ean13 => "EAN-13 takes 12 digits, or 13 with the right check digit.",
-            Self::Ean8 => "EAN-8 takes 7 digits, or 8 with the right check digit.",
-            Self::UpcA => "UPC-A takes 11 digits, or 12 with the right check digit.",
-            Self::Itf => "ITF takes digits only.",
-            Self::Codabar => "Codabar takes digits and - $ : / . + between A, B, C or D.",
+            Self::QrCode => fl!("shorten-the-content-or-lower-the-error"),
+            Self::DataMatrix => fl!("shorten-the-content"),
+            Self::Code128 => fl!("code-128-takes-unaccented-letters-digits-and"),
+            Self::Code39 => fl!("code-39-takes-letters-digits-spaces-and"),
+            Self::Code93 => fl!("code-93-takes-letters-digits-spaces-and"),
+            Self::Ean13 => fl!("ean-13-takes-12-digits-or-13"),
+            Self::Ean8 => fl!("ean-8-takes-7-digits-or-8"),
+            Self::UpcA => fl!("upc-a-takes-11-digits-or-12"),
+            Self::Itf => fl!("itf-takes-digits-only"),
+            Self::Codabar => fl!("codabar-takes-digits-and-between-a-b"),
         }
     }
 

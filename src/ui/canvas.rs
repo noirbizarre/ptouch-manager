@@ -1,6 +1,7 @@
 //! The label canvas: draws the open label and turns the pointer and the
 //! keyboard into changes of the editor.
 
+use crate::i18n::fl;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -144,7 +145,7 @@ impl Canvas {
             .build();
         // Set only here, so it cannot already be set.
         let _ = canvas.imp().editor.set(editor.clone());
-        canvas.update_property(&[gtk::accessible::Property::Label("Label canvas")]);
+        canvas.update_property(&[gtk::accessible::Property::Label(&fl!("label-canvas"))]);
         editor.subscribe(glib::clone!(
             #[weak]
             canvas,
@@ -411,11 +412,17 @@ impl Canvas {
 
     fn add_menu(&self) {
         let objects = gio::Menu::new();
-        objects.append(Some("_Duplicate"), Some("win.duplicate"));
-        objects.append(Some("Dele_te"), Some("win.delete"));
+        objects.append(Some(&fl!("duplicate-mnemonic")), Some("win.duplicate"));
+        objects.append(Some(&fl!("delete-mnemonic")), Some("win.delete"));
         let order = gio::Menu::new();
-        order.append(Some("Bring to _Front"), Some("win.bring-to-front"));
-        order.append(Some("Send to _Back"), Some("win.send-to-back"));
+        order.append(
+            Some(&fl!("bring-to-front-mnemonic")),
+            Some("win.bring-to-front"),
+        );
+        order.append(
+            Some(&fl!("send-to-back-mnemonic")),
+            Some("win.send-to-back"),
+        );
         let model = gio::Menu::new();
         model.append_section(None, &objects);
         model.append_section(None, &order);
@@ -719,16 +726,17 @@ impl Canvas {
     /// What a screen reader announces.
     fn describe(&self, editor: &Editor) {
         let description = match (editor.document(), editor.selected()) {
-            (None, _) => "No label".to_owned(),
-            (Some(document), None) => format!(
-                "Label of {} by {}, nothing selected",
-                document.width, document.length
+            (None, _) => fl!("no-label"),
+            (Some(document), None) => fl!(
+                "label-of-width-by-length-nothing-selected",
+                width = document.width.to_string(),
+                length = document.length.to_string()
             ),
-            (Some(_), Some(object)) => format!(
-                "{} selected, {} by {}",
-                kind(object),
-                object.frame.width.rounded(),
-                object.frame.height.rounded()
+            (Some(_), Some(object)) => fl!(
+                "object-selected-width-by-height",
+                object = kind(object).to_string(),
+                width = object.frame.width.rounded().to_string(),
+                height = object.frame.height.rounded().to_string()
             ),
         };
         self.update_property(&[gtk::accessible::Property::Description(&description)]);
@@ -838,7 +846,7 @@ impl Canvas {
             }
             None => {
                 dashed(snapshot, &bounds, &rgb(192, 28, 40, 1.0));
-                let warning = self.create_pango_layout(Some("⚠ Cannot be drawn"));
+                let warning = self.create_pango_layout(Some(&fl!("cannot-be-drawn")));
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(bounds.x() + 2.0, bounds.y()));
                 snapshot.append_layout(&warning, &rgb(192, 28, 40, 1.0));
@@ -927,18 +935,18 @@ fn scroll_to(adjustment: &gtk::Adjustment, from: f64, to: f64) {
     }
 }
 
-pub(super) fn kind(object: &Object) -> &'static str {
+pub(super) fn kind(object: &Object) -> String {
     match object.content {
-        Content::Text(_) => "Text",
-        Content::Image(_) => "Image",
-        Content::Line(_) => "Line",
-        Content::Frame(_) => "Frame",
+        Content::Text(_) => fl!("text"),
+        Content::Image(_) => fl!("image"),
+        Content::Line(_) => fl!("line"),
+        Content::Frame(_) => fl!("frame"),
         Content::Code(ref code) => inspector::code::name(code.symbology),
-        Content::Table(_) => "Table",
+        Content::Table(_) => fl!("table"),
         Content::Shape(shape) => match shape.kind {
-            ShapeKind::Rectangle => "Rectangle",
-            ShapeKind::Ellipse => "Ellipse",
-            ShapeKind::Triangle => "Triangle",
+            ShapeKind::Rectangle => fl!("rectangle"),
+            ShapeKind::Ellipse => fl!("ellipse"),
+            ShapeKind::Triangle => fl!("triangle"),
         },
     }
 }

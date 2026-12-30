@@ -112,6 +112,40 @@ not `fmt` (`mise fmt` formats `mise.toml`), and why running the binary is
 `mise cli` and not `mise run` (`mise run` runs a task). Prefer the explicit
 `mise run <task>` in scripts: mise can claim a new name in any release.
 
+## Translations
+
+The application is translated with [Fluent](https://projectfluent.org/). The
+catalogs are in `i18n/<language>/ptouch_manager.ftl` and are embedded in the
+binary. English is the source and the fallback.
+
+Every text a user reads comes from a catalog through `fl!`, from `src/i18n.rs`:
+
+```rust
+fl!("name-already-exists", name = file_name)
+```
+
+The build fails when the English catalog lacks the message or the argument.
+
+- Write whole sentences: never join translated fragments.
+- Give a word its own message for each meaning: "Right" as a side and as an
+  alignment may be two words in another language.
+- Use a Fluent selector for plurals.
+- Leave model names, identifiers, protocol values, messages from dependencies
+  and the `--help` of the command line untranslated.
+
+A pull request that adds a message adds it to every catalog: the tests refuse a
+catalog that is malformed, or whose messages or arguments differ from English.
+They also refuse most texts written in the code. They do not see a single
+lowercase word.
+
+To add a language, create `i18n/<language>/ptouch_manager.ftl`, and add the
+description and keywords of the desktop file and of the file type in `data/`.
+To try it:
+
+```sh
+LANGUAGE=fr mise cli
+```
+
 ## Before you push
 
 Choose checks based on the files changed and the risk. Run relevant tasks

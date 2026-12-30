@@ -1,5 +1,6 @@
 //! Runs the blocking printer calls off the main loop and stores their results.
 
+use crate::i18n::fl;
 use std::sync::Arc;
 
 use adw::{gio, glib};
@@ -144,6 +145,6 @@ impl Controller {
 /// The worker thread panicked; the panic hook has already reported it.
 fn crashed() -> Problem {
     Problem::Usb {
-        message: "the printer task crashed".into(),
+        message: fl!("the-printer-task-crashed"),
     }
 }
