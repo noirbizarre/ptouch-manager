@@ -6,6 +6,7 @@
 
 mod canvas;
 mod files;
+mod in_place;
 mod inspector;
 mod palette;
 mod print;

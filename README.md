@@ -90,7 +90,8 @@ reachable.
 
 A frame has 14 styles, and keeps its thickness and corners when resized. A new one
 surrounds the label inside its margins and follows it as the label changes, until
-you move, resize or rotate it. Double-click a text or a code to edit its content, and
+you move, resize or rotate it. Double-click a text to type it on the label: `Esc`, `Ctrl+Enter` or a click
+elsewhere ends the typing. Double-click a code to edit its content, and
 right-click an object to duplicate, delete or reorder it. The properties show the
 settings of the selected object, or those of the label when nothing is selected.
 `Ctrl` with the mouse wheel zooms around the pointer. With the canvas focused:
@@ -101,7 +102,7 @@ settings of the selected object, or those of the label when nothing is selected.
 | Arrows | Move the selected object by 1 mm |
 | `Shift` + arrows | Move it by 0.1 mm |
 | `Alt` + arrows | Resize it by 1 mm |
-| `Enter` | Edit the content of the selected text or code |
+| `Enter` | Type the selected text, or edit the content of a code |
 | `Menu`, `Shift+F10` | Open the menu of the selected object |
 | `Escape` | Deselect |
 

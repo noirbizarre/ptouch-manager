@@ -56,6 +56,7 @@ src/
 │   ├── window.rs     header bar, empty state, actions and breakpoints
 │   ├── palette.rs    the objects that can be added to a label
 │   ├── canvas.rs     draws the label, takes the pointer and the keyboard
+│   ├── in_place.rs   typing a text directly on the label
 │   ├── files.rs      saving, opening and the question before changes are lost
 │   ├── print/        the preview shown before printing, and the job settings
 │   ├── printers.rs   runs the blocking printer calls off the main loop
