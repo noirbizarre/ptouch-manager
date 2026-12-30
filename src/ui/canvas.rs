@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use adw::prelude::*;
 use adw::{gdk, gio, glib, gtk};
@@ -11,6 +12,7 @@ use gtk::{graphene, gsk};
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::text::TextRenderer;
 
+use super::in_place::InPlace;
 use super::inspector;
 use super::store::Store;
 use crate::document::{
@@ -41,6 +43,8 @@ mod imp {
         pub(super) anchor: Cell<Option<Anchor>>,
         /// The context menu, a child of the canvas.
         pub(super) menu: OnceCell<gtk::PopoverMenu>,
+        /// The text being typed on the label, a child of the canvas.
+        pub(super) in_place: OnceCell<Rc<InPlace>>,
     }
 
     #[glib::object_subclass]
@@ -58,6 +62,9 @@ mod imp {
         fn dispose(&self) {
             if let Some(menu) = self.menu.get() {
                 menu.unparent();
+            }
+            if let Some(in_place) = self.in_place.get() {
+                in_place.field.unparent();
             }
         }
     }
@@ -86,6 +93,7 @@ mod imp {
             if let Some(menu) = self.menu.get() {
                 menu.present();
             }
+            self.obj().place_text();
             if self.anchor.get().is_some() {
                 // Scrolling allocates again, which cannot be done from here.
                 let canvas = self.obj().clone();
@@ -95,6 +103,9 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             self.obj().draw(snapshot);
+            if let Some(in_place) = self.in_place.get() {
+                self.obj().snapshot_child(&in_place.field, snapshot);
+            }
         }
     }
 }
@@ -136,6 +147,9 @@ impl Canvas {
             #[weak]
             canvas,
             move |editor| {
+                if let Some(in_place) = canvas.imp().in_place.get() {
+                    in_place.follow(editor);
+                }
                 canvas.describe(editor);
                 canvas.queue_resize();
                 canvas.queue_draw();
@@ -144,6 +158,7 @@ impl Canvas {
         canvas.add_pointer_controllers();
         canvas.add_key_controller();
         canvas.add_menu();
+        canvas.add_in_place();
         canvas
     }
 
@@ -278,6 +293,10 @@ impl Canvas {
             #[weak(rename_to = canvas)]
             self,
             move |gesture, x, y| {
+                if canvas.in_text(Point { x, y }) {
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                    return;
+                }
                 // Otherwise a touch also scrolls the canvas.
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 canvas.press(Point { x, y });
@@ -312,9 +331,14 @@ impl Canvas {
         click.connect_pressed(glib::clone!(
             #[weak(rename_to = canvas)]
             self,
-            move |_, presses, _, _| {
-                if presses == 2 {
-                    canvas.edit_text();
+            move |_, presses, x, y| {
+                if presses == 2 && !canvas.in_text(Point { x, y }) {
+                    // After the press itself, which gives the canvas the focus.
+                    glib::idle_add_local_once(glib::clone!(
+                        #[weak]
+                        canvas,
+                        move || canvas.edit_text()
+                    ));
                 }
             }
         ));
@@ -328,7 +352,11 @@ impl Canvas {
         secondary.connect_pressed(glib::clone!(
             #[weak(rename_to = canvas)]
             self,
-            move |_, _, x, y| canvas.open_menu(Point { x, y })
+            move |_, _, x, y| {
+                if !canvas.in_text(Point { x, y }) {
+                    canvas.open_menu(Point { x, y });
+                }
+            }
         ));
         self.add_controller(secondary);
 
@@ -410,7 +438,115 @@ impl Canvas {
         }
     }
 
-    /// Move the focus to the content of the selected text.
+    fn add_in_place(&self) {
+        let in_place = InPlace::new(self.editor());
+        in_place.field.set_parent(self);
+
+        let keys = gtk::EventControllerKey::new();
+        // Before the field, which has no use for them.
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, modifiers| {
+                // Enter alone starts a new line.
+                let done = key == gdk::Key::Escape
+                    || (matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
+                        && modifiers.contains(gdk::ModifierType::CONTROL_MASK));
+                if done {
+                    canvas.stop_typing();
+                    canvas.grab_focus();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        in_place.field.add_controller(keys);
+
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_leave(glib::clone!(
+            #[weak(rename_to = canvas)]
+            self,
+            move |_| {
+                // Once the focus has arrived where it goes.
+                glib::idle_add_local_once(glib::clone!(
+                    #[weak]
+                    canvas,
+                    move || canvas.stop_typing_elsewhere()
+                ));
+            }
+        ));
+        in_place.field.add_controller(focus);
+        // Set only here, so it cannot already be set.
+        let _ = self.imp().in_place.set(in_place);
+    }
+
+    /// Type the selected text on the label. `false` when it is not a text.
+    pub(super) fn type_text(&self) -> bool {
+        let editor = self.editor().snapshot();
+        let started = self
+            .imp()
+            .in_place
+            .get()
+            .is_some_and(|in_place| in_place.start(&editor));
+        if started {
+            self.queue_resize();
+            self.queue_draw();
+        }
+        started
+    }
+
+    /// The field laid over a text while it is typed.
+    #[cfg(test)]
+    pub(super) fn text_field(&self) -> gtk::TextView {
+        self.imp().in_place.get().expect("added").field.clone()
+    }
+
+    fn stop_typing(&self) {
+        if let Some(in_place) = self.imp().in_place.get() {
+            in_place.stop();
+            self.queue_resize();
+            self.queue_draw();
+        }
+    }
+
+    /// Stop typing when the focus went to something else: switching to another
+    /// window leaves it where it was.
+    fn stop_typing_elsewhere(&self) {
+        let Some(in_place) = self.imp().in_place.get() else {
+            return;
+        };
+        let focus = self.root().and_then(|root| root.focus());
+        if !focus.is_some_and(|focus| in_place.holds(&focus)) {
+            self.stop_typing();
+        }
+    }
+
+    /// Whether `point` is on the text being typed.
+    fn in_text(&self, point: Point) -> bool {
+        let picked = self.pick(point.x, point.y, gtk::PickFlags::DEFAULT);
+        self.imp()
+            .in_place
+            .get()
+            .zip(picked)
+            .is_some_and(|(in_place, picked)| in_place.holds(&picked))
+    }
+
+    fn place_text(&self) {
+        let editor = self.editor().snapshot();
+        if let Some(in_place) = self.imp().in_place.get()
+            && let Some(id) = in_place.object()
+            && let Some(view) = self.view()
+            && let Some(object) = editor.document().and_then(|document| document.object(id))
+        {
+            in_place.place(view, object);
+        }
+    }
+
+    /// Edit the content of the selection.
     fn edit_text(&self) {
         // Refused when there is no window, or no text selected.
         let _ = self.activate_action("win.edit-text", None);
@@ -430,8 +566,14 @@ impl Canvas {
 
     /// The keyboard equivalent of selecting, moving and resizing.
     pub(super) fn key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
+        // Keys the text being typed did not use are not commands on objects.
+        let typing = self
+            .imp()
+            .in_place
+            .get()
+            .is_some_and(|typed| typed.object().is_some());
         // Those are the shortcuts of the window.
-        if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+        if typing || modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
         }
         let shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
@@ -568,10 +710,17 @@ impl Canvas {
         draw_print_area(snapshot, view, document);
         outline(snapshot, &tape, 1.0, &rgb(119, 118, 123, 1.0));
         draw_margins(snapshot, view, document);
+        let typed = self.imp().in_place.get().and_then(|typed| typed.object());
         for object in document.objects() {
-            self.draw_object(snapshot, view, object);
+            // The field shows it instead.
+            if Some(object.id()) != typed {
+                self.draw_object(snapshot, view, object);
+            }
         }
-        if let Some(object) = editor.selected() {
+        // No handles while typing: they would be in the way of the pointer.
+        if let Some(object) = editor.selected()
+            && typed.is_none()
+        {
             draw_selection(snapshot, view, object);
         }
         if self.state_flags().contains(gtk::StateFlags::FOCUS_VISIBLE) {

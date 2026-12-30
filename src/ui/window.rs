@@ -121,7 +121,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     add_new_label_action(&window, &printers, &editing, &files);
     show_label(&window, &editing, &pages, &title, &inspector_button);
     add_editor_actions(&window, &editing, &canvas);
-    add_selection_actions(&window, &editing, &split, &inspector);
+    add_selection_actions(&window, &editing, &split, &inspector, &canvas);
     add_image_actions(&window, &editing, &canvas, &toasts);
     add_edit_shortcuts(&window);
     add_printer_actions(&window, &printers);
@@ -413,6 +413,7 @@ fn add_selection_actions(
     editing: &Store<Editing>,
     split: &adw::OverlaySplitView,
     inspector: &Inspector,
+    canvas: &Canvas,
 ) {
     type Command = fn(&mut Editing);
     /// Whether a command can be used.
@@ -438,26 +439,26 @@ fn add_selection_actions(
     }
 
     let edit_text = gio::SimpleAction::new("edit-text", None);
-    let content = inspector.text.content.clone();
     let data = inspector.code.data.clone();
     let state = editing.clone();
     edit_text.connect_activate(glib::clone!(
         #[weak]
         split,
         #[weak]
-        content,
-        #[weak]
         data,
+        #[weak]
+        canvas,
         move |_, _| {
-            split.set_show_sidebar(true);
             let code = matches!(
                 state.snapshot().selected().map(|object| &object.content),
                 Some(Content::Code(_))
             );
+            // A text is typed on the label, a code in the properties.
             if code {
+                split.set_show_sidebar(true);
                 data.grab_focus();
             } else {
-                content.grab_focus();
+                canvas.type_text();
             }
         }
     ));
@@ -1588,6 +1589,133 @@ mod tests {
         assert!(!fields.bold.is_active());
         // Showing the old value did not count as a new change.
         assert!(open.0.editing.snapshot().can_redo());
+    }
+
+    fn typed(field: &gtk::TextView) -> String {
+        let (start, end) = field.buffer().bounds();
+        field.buffer().text(&start, &end, false).into()
+    }
+
+    /// Press a key in the field, as the capture phase sees it.
+    fn press_in(field: &gtk::TextView, key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) {
+        let controllers = field.observe_controllers();
+        for index in 0..controllers.n_items() {
+            if let Some(keys) = controllers
+                .item(index)
+                .and_downcast::<gtk::EventControllerKey>()
+                && keys.propagation_phase() == gtk::PropagationPhase::Capture
+            {
+                keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &modifiers]);
+            }
+        }
+    }
+
+    #[gtk::test]
+    fn a_text_is_typed_on_the_label() {
+        let open = with_text();
+        let field = open.0.canvas.text_field();
+        assert!(!field.is_visible());
+
+        open.activate("edit-text");
+        wait_until("the field has the keyboard", || field.is_focus());
+        // All of it is selected: typing replaces the sample.
+        let (start, end) = field.buffer().selection_bounds().expect("selected");
+        assert_eq!(field.buffer().text(&start, &end, false), "Text");
+        field.buffer().delete_selection(true, true);
+        field.buffer().insert_at_cursor("Port 1");
+
+        assert_eq!(text(&open).content, "Port 1");
+        assert_eq!(typed(&field), "Port 1");
+    }
+
+    #[rstest]
+    #[case::escape(gtk::gdk::Key::Escape, gtk::gdk::ModifierType::empty(), false)]
+    #[case::control_enter(gtk::gdk::Key::Return, gtk::gdk::ModifierType::CONTROL_MASK, false)]
+    #[case::enter_alone(gtk::gdk::Key::Return, gtk::gdk::ModifierType::empty(), true)]
+    fn keys_end_the_typing(
+        #[case] key: gtk::gdk::Key,
+        #[case] modifiers: gtk::gdk::ModifierType,
+        #[case] typing: bool,
+    ) {
+        gtk::test_synced(move || {
+            adw::init().expect("a display");
+            let open = with_text();
+            open.activate("edit-text");
+            let field = open.0.canvas.text_field();
+
+            press_in(&field, key, modifiers);
+
+            assert_eq!(field.is_visible(), typing);
+        });
+    }
+
+    #[gtk::test]
+    fn the_typed_text_follows_the_label() {
+        let open = with_text();
+        open.activate("edit-text");
+        let field = open.0.canvas.text_field();
+        field.buffer().set_text("Port");
+
+        open.activate("undo");
+        assert_eq!(typed(&field), "Text");
+        // Showing the old text did not count as typing.
+        assert!(open.0.editing.snapshot().can_redo());
+
+        open.0.inspector.text.bold.set_active(true);
+        open.0.inspector.text.align.set_selected(0);
+        assert!(field.is_visible());
+        assert_eq!(field.justification(), gtk::Justification::Left);
+
+        open.activate("delete");
+        assert!(!field.is_visible());
+    }
+
+    #[gtk::test]
+    fn the_typing_ends_when_the_keyboard_goes_elsewhere() {
+        let open = with_text();
+        open.activate("edit-text");
+        let field = open.0.canvas.text_field();
+        wait_until("the field has the keyboard", || field.is_focus());
+
+        open.0.canvas.grab_focus();
+
+        wait_until("the typing ends", || !field.is_visible());
+    }
+
+    #[rstest]
+    #[case::upright(0)]
+    #[case::turned(90)]
+    fn the_field_lies_over_its_object(#[case] degrees: i32) {
+        gtk::test_synced(move || {
+            adw::init().expect("a display");
+            let open = with_text();
+            open.activate("edit-text");
+            open.0.inspector.geometry.rotation.set_value(degrees.into());
+            open.0.inspector.text.fit.set_active(false);
+            open.0.inspector.text.fit.set_active(true);
+            let field = open.0.canvas.text_field();
+            wait_until("the field is placed", || field.width() > 0);
+            let frame = open.0.editing.snapshot().selected().expect("a text").frame;
+            let view = open.0.canvas.view().expect("a label");
+            let center =
+                view.to_screen(frame.x + frame.width.half(), frame.y + frame.height.half());
+
+            let bounds = field.compute_bounds(&open.0.canvas).expect("shown");
+
+            // Its middle is that of the object, give or take the blank above and
+            // below the letters.
+            let middle = (
+                f64::from(bounds.x() + bounds.width() / 2.0),
+                f64::from(bounds.y() + bounds.height() / 2.0),
+            );
+            let slack = view.pixels(frame.height) / 4.0;
+            assert!(
+                (middle.0 - center.x).abs() <= slack && (middle.1 - center.y).abs() <= slack,
+                "{middle:?} {center:?}"
+            );
+            // Turned a quarter, its width runs down the label.
+            assert_eq!(bounds.height() > bounds.width(), degrees == 90);
+        });
     }
 
     #[gtk::test]
