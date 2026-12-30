@@ -3,6 +3,7 @@
 use super::Editor;
 use super::commands::fitted;
 use crate::document::{Document, Length, Margins, Media, ObjectId, Orientation, Rect};
+use crate::i18n::fl;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -15,12 +16,17 @@ pub(crate) enum Side {
 impl Side {
     pub(crate) const ALL: [Self; 4] = [Self::Top, Self::Right, Self::Bottom, Self::Left];
 
-    pub(crate) fn name(self) -> &'static str {
+    /// Tells its changes from those of the other margins.
+    fn key(self) -> &'static str {
+        ["top margin", "right margin", "bottom margin", "left margin"][self as usize]
+    }
+
+    pub(crate) fn name(self) -> String {
         match self {
-            Self::Top => "Top",
-            Self::Right => "Right",
-            Self::Bottom => "Bottom",
-            Self::Left => "Left",
+            Self::Top => fl!("margin-top"),
+            Self::Right => fl!("margin-right"),
+            Self::Bottom => fl!("margin-bottom"),
+            Self::Left => fl!("margin-left"),
         }
     }
 
@@ -76,7 +82,7 @@ impl Editor {
     }
 
     pub(crate) fn set_margin(&mut self, side: Side, value: Length) {
-        self.change(Some((None, side.name())), |document| {
+        self.change(Some((None, side.key())), |document| {
             let margins = &mut document.margins;
             *match side {
                 Side::Top => &mut margins.top,

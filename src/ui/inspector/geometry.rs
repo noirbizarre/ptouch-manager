@@ -1,5 +1,6 @@
 //! Where the selected object is, its size and its rotation.
 
+use crate::i18n::fl;
 use adw::glib;
 use adw::prelude::*;
 
@@ -25,19 +26,23 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     let actions = adw::gtk::Box::default();
     actions.append(&icon_button(
         "edit-copy-symbolic",
-        "Duplicate",
+        &fl!("duplicate"),
         "win.duplicate",
     ));
-    actions.append(&icon_button("user-trash-symbolic", "Delete", "win.delete"));
+    actions.append(&icon_button(
+        "user-trash-symbolic",
+        &fl!("delete"),
+        "win.delete",
+    ));
     let group = adw::PreferencesGroup::builder()
-        .title("Position and Size")
+        .title(fl!("position-and-size"))
         .header_suffix(&actions)
         .build();
-    let x = spin("Left (mm)", -1000.0, 1000.0, 0.5, 1);
-    let y = spin("Top (mm)", -1000.0, 1000.0, 0.5, 1);
-    let width = spin("Width (mm)", 1.0, 1000.0, 0.5, 1);
-    let height = spin("Height (mm)", 1.0, 1000.0, 0.5, 1);
-    let rotation = spin("Rotation (°)", 0.0, 359.0, 1.0, 0);
+    let x = spin(&fl!("left-mm"), -1000.0, 1000.0, 0.5, 1);
+    let y = spin(&fl!("top-mm"), -1000.0, 1000.0, 0.5, 1);
+    let width = spin(&fl!("width-mm"), 1.0, 1000.0, 0.5, 1);
+    let height = spin(&fl!("height-mm"), 1.0, 1000.0, 0.5, 1);
+    let rotation = spin(&fl!("rotation"), 0.0, 359.0, 1.0, 0);
     rotation.set_wrap(true);
     for row in [&x, &y, &width, &height, &rotation] {
         group.add(row);
@@ -96,7 +101,11 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
             let Some(object) = object else { return };
             // The height of a line is its thickness, shown with its settings.
             let line = matches!(object.content, Content::Line(_));
-            width.set_title(if line { "Length (mm)" } else { "Width (mm)" });
+            width.set_title(&if line {
+                fl!("length-mm")
+            } else {
+                fl!("width-mm")
+            });
             height.set_visible(!line);
             guard.show(|| {
                 show_length(&x, object.frame.x);

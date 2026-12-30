@@ -15,10 +15,13 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Error, Diagnostic)]
 pub(crate) enum LoadError {
-    #[error("cannot read {name}: {source}")]
+    #[error("{}", crate::i18n::fl!("document-file-read", name = .name.to_string(), source = .source.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::image_read),
-        help("Check that the file still exists and that you can open it.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-file-read-help")
+        )
     )]
     Read {
         name: String,
@@ -26,17 +29,23 @@ pub(crate) enum LoadError {
         source: std::io::Error,
     },
 
-    #[error("{name} is larger than 64 MB")]
+    #[error("{}", crate::i18n::fl!("document-image-too-large", name = .name.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::image_too_large),
-        help("Reduce the size of the image, then add it again.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-image-too-large-help")
+        )
     )]
     TooLarge { name: String },
 
-    #[error("{name} is not a readable image")]
+    #[error("{}", crate::i18n::fl!("document-image-format", name = .name.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::image_format),
-        help("Choose a PNG, JPEG, SVG, BMP, GIF, TIFF or WebP file.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-image-format-help")
+        )
     )]
     Format {
         name: String,

@@ -2,6 +2,7 @@
 //! changes are lost, and the failures. Files are read and written outside the
 //! main loop, one write after the other.
 
+use crate::i18n::fl;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -112,13 +113,13 @@ impl Files {
             return;
         }
         let dialog = adw::AlertDialog::new(
-            Some("Save Changes?"),
-            Some("The changes to this label are lost if you do not save them."),
+            Some(&fl!("save-changes")),
+            Some(&fl!("the-changes-to-this-label-are-lost")),
         );
         dialog.add_responses(&[
-            ("cancel", "_Cancel"),
-            ("discard", "_Discard"),
-            ("save", "_Save"),
+            ("cancel", &fl!("cancel-mnemonic")),
+            ("discard", &fl!("discard-mnemonic")),
+            ("save", &fl!("save-mnemonic")),
         ]);
         dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
@@ -183,14 +184,14 @@ impl Files {
         let Ok(file) = chosen else { return };
         match file.path() {
             Some(path) => self.load(path),
-            None => self.not_local("Cannot Open Label"),
+            None => self.not_local(&fl!("cannot-open-label")),
         }
     }
 
     /// Open a file named from outside the window.
     fn open_chosen(self: &Rc<Self>, file: &gio::File) {
         let Some(path) = file.path() else {
-            self.not_local("Cannot Open Label");
+            self.not_local(&fl!("cannot-open-label"));
             return;
         };
         let files = Rc::clone(self);
@@ -211,7 +212,7 @@ impl Files {
                 Ok(document) => files
                     .editing
                     .update(|editor| editor.open_file(document, path)),
-                Err(error) => files.report("Cannot Open Label", &error.advice()),
+                Err(error) => files.report(&fl!("cannot-open-label"), &error.advice()),
             }
         });
     }
@@ -241,7 +242,7 @@ impl Files {
         let Ok(file) = chosen else { return };
         match file.path() {
             Some(path) => self.write_chosen(path, then),
-            None => self.not_local("Saving Failed"),
+            None => self.not_local(&fl!("saving-failed")),
         }
     }
 
@@ -257,10 +258,16 @@ impl Files {
             return;
         };
         let dialog = adw::AlertDialog::new(
-            Some("Replace File?"),
-            Some(&format!("{} already exists.", file_name(&path))),
+            Some(&fl!("replace-file")),
+            Some(&fl!(
+                "name-already-exists",
+                name = file_name(&path).to_string()
+            )),
         );
-        dialog.add_responses(&[("cancel", "_Cancel"), ("replace", "_Replace")]);
+        dialog.add_responses(&[
+            ("cancel", &fl!("cancel-mnemonic")),
+            ("replace", &fl!("replace-mnemonic")),
+        ]);
         dialog.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
         dialog.set_close_response("cancel");
         let files = Rc::clone(self);
@@ -309,16 +316,13 @@ impl Files {
             Err(error) => {
                 // The window stays: the label is only here.
                 self.close_after.set(false);
-                self.report("Saving Failed", &error.advice());
+                self.report(&fl!("saving-failed"), &error.advice());
             }
         }
     }
 
     fn not_local(&self, heading: &str) {
-        self.report(
-            heading,
-            "The file is not on this computer. Copy it here, or choose another folder.",
-        );
+        self.report(heading, &fl!("the-file-is-not-on-this-computer"));
     }
 
     /// A failure stays on screen until it is read.
@@ -327,7 +331,7 @@ impl Files {
             return;
         };
         let dialog = adw::AlertDialog::new(Some(heading), Some(body));
-        dialog.add_response("close", "_Close");
+        dialog.add_response("close", &fl!("close-mnemonic"));
         dialog.present(Some(&window));
     }
 }
@@ -335,13 +339,13 @@ impl Files {
 fn crashed(path: &Path) -> FileError {
     FileError::Write {
         name: file_name(path),
-        source: std::io::Error::other("the task that writes the file stopped"),
+        source: std::io::Error::other(fl!("the-task-that-writes-the-file-stopped")),
     }
 }
 
 fn open_dialog() -> gtk::FileDialog {
     gtk::FileDialog::builder()
-        .title("Open Label")
+        .title(fl!("open-label"))
         .modal(true)
         .filters(&filters())
         .build()
@@ -350,7 +354,7 @@ fn open_dialog() -> gtk::FileDialog {
 /// Propose the file the label is in, so that a copy starts from it.
 fn save_dialog(file: Option<&Path>) -> gtk::FileDialog {
     let dialog = gtk::FileDialog::builder()
-        .title("Save Label")
+        .title(fl!("save-label"))
         .modal(true)
         .filters(&filters())
         .build();
@@ -361,7 +365,7 @@ fn save_dialog(file: Option<&Path>) -> gtk::FileDialog {
                 dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
             }
         }
-        None => dialog.set_initial_name(Some(&format!("label.{EXTENSION}"))),
+        None => dialog.set_initial_name(Some(&format!("{}.{EXTENSION}", fl!("file-name-label")))),
     }
     dialog
 }
@@ -369,10 +373,10 @@ fn save_dialog(file: Option<&Path>) -> gtk::FileDialog {
 /// Label files first, then everything, for a file that was renamed.
 fn filters() -> gio::ListStore {
     let labels = gtk::FileFilter::new();
-    labels.set_name(Some("Labels"));
+    labels.set_name(Some(&fl!("labels")));
     labels.add_suffix(EXTENSION);
     let all = gtk::FileFilter::new();
-    all.set_name(Some("All Files"));
+    all.set_name(Some(&fl!("all-files")));
     all.add_pattern("*");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&labels);

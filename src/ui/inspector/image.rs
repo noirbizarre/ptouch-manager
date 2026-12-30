@@ -1,5 +1,6 @@
 //! The file of the selected image.
 
+use crate::i18n::fl;
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
@@ -18,12 +19,12 @@ pub(crate) struct Group {
 
 pub(super) fn build(editor: &Store<Editor>) -> Group {
     let group = adw::PreferencesGroup::builder()
-        .title("Image")
-        .description("The image keeps its proportions.")
+        .title(fl!("image"))
+        .description(fl!("the-image-keeps-its-proportions"))
         .build();
-    let source = row("Source", "");
+    let source = row(&fl!("source"), "");
     let replace = gtk::Button::builder()
-        .label("_Replace…")
+        .label(fl!("replace-image-file-mnemonic"))
         .use_underline(true)
         .action_name("win.replace-image")
         .valign(gtk::Align::Center)

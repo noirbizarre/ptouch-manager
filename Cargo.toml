@@ -98,6 +98,10 @@ demand = "2"
 # Configuration & serialisation
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = "8"
+unic-langid = "0.9"
 
 [dev-dependencies]
 assert_cmd = "2"
@@ -107,3 +111,4 @@ insta = { version = "1", features = ["filters"] }
 rstest = "0.29"
 pretty_assertions = "1"
 rxing = { version = "0.9.4", default-features = false, features = ["decoders", "qrcode", "datamatrix", "oned", "encoding_rs"] }
+fluent-syntax = "0.12"

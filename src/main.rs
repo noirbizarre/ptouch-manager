@@ -14,6 +14,7 @@ mod cli;
 mod document;
 mod editor;
 mod error;
+mod i18n;
 mod printer;
 mod ui;
 
@@ -21,6 +22,8 @@ use cli::Cli;
 use error::{Error, Result};
 
 fn main() -> ExitCode {
+    // Before anything writes a message.
+    i18n::init();
     let args = Cli::parse();
     let verbose = args.verbose > 0 || std::env::var_os("RUST_BACKTRACE").is_some();
     install_miette_hook(verbose);

@@ -1,6 +1,7 @@
 //! Typing a text directly on the label: a text field laid over the object, or
 //! over a cell of a table, with its font, its alignment and its rotation. The canvas owns and places it.
 
+use crate::i18n::fl;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -111,7 +112,7 @@ impl InPlace {
             .build();
         // The history of the label undoes the typing: two would disagree.
         field.buffer().set_enable_undo(false);
-        field.update_property(&[gtk::accessible::Property::Label("Text on the label")]);
+        field.update_property(&[gtk::accessible::Property::Label(&fl!("text-on-the-label"))]);
         let underline = gtk::TextTag::new(None);
         field.buffer().tag_table().add(&underline);
         static NEXT: AtomicUsize = AtomicUsize::new(0);

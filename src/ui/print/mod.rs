@@ -3,6 +3,7 @@
 
 mod settings;
 
+use crate::i18n::fl;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -61,7 +62,9 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
         .height_request(96)
         .halign(gtk::Align::Center)
         .build();
-    picture.update_property(&[gtk::accessible::Property::Label("Preview of the label")]);
+    picture.update_property(&[gtk::accessible::Property::Label(&fl!(
+        "preview-of-the-label"
+    ))]);
     let scrolled = gtk::ScrolledWindow::builder()
         .child(&picture)
         .vscrollbar_policy(gtk::PolicyType::Never)
@@ -110,11 +113,11 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
         .build();
 
     let cancel = gtk::Button::builder()
-        .label("_Cancel")
+        .label(fl!("cancel-mnemonic"))
         .use_underline(true)
         .build();
     let print = gtk::Button::builder()
-        .label("_Print")
+        .label(fl!("print-mnemonic"))
         .use_underline(true)
         .css_classes(["suggested-action"])
         .sensitive(false)
@@ -130,7 +133,7 @@ pub(super) fn build(printers: &Controller, confirm: impl Fn(Job) + 'static) -> R
     view.set_content(Some(&body));
 
     let dialog = adw::Dialog::builder()
-        .title("Print")
+        .title(fl!("print"))
         .content_width(560)
         .child(&view)
         .default_widget(&print)
@@ -270,7 +273,7 @@ impl Preview {
             // Loading the fonts and drawing take a moment.
             let label = gio::spawn_blocking(move || render(&document, look))
                 .await
-                .unwrap_or_else(|_| Err("The label could not be drawn.".to_owned()));
+                .unwrap_or_else(|_| Err(fl!("the-label-could-not-be-drawn")));
             let Some(preview) = preview.upgrade() else {
                 return;
             };
@@ -355,25 +358,22 @@ fn installed(printers: &Printers) -> Option<Media> {
 /// Why the label cannot be printed now, and what to do about it.
 fn obstacle(document: &Document, printers: &Printers) -> Option<String> {
     let Some(printer) = printers.selected() else {
-        return Some(
-            "No printer is selected. Connect one over USB, or choose it in the properties."
-                .to_owned(),
-        );
+        return Some(fl!("no-printer-is-selected-connect-one-over"));
     };
     match &printer.state {
-        State::Available => Some("Refresh the printers (F5).".to_owned()),
-        State::Querying(_) => Some("Reading the status of the printer…".to_owned()),
-        State::Printing(..) => Some("The printer is printing.".to_owned()),
+        State::Available => Some(fl!("refresh-the-printers-f5")),
+        State::Querying(_) => Some(fl!("reading-the-status-of-the-printer")),
+        State::Printing(..) => Some(fl!("the-printer-is-printing")),
         State::Failed(problem) => Some(problem.advice()),
-        State::Disconnected => Some("The printer is disconnected. Reconnect it.".to_owned()),
+        State::Disconnected => Some(fl!("the-printer-is-disconnected-reconnect-it")),
         State::Ready(details) => {
             let Some(tape) = &details.tape else {
-                return Some("No tape cassette is installed. Insert one.".to_owned());
+                return Some(fl!("no-tape-cassette-is-installed-insert-one"));
             };
             let Some(media) = installed(printers) else {
-                return Some(format!(
-                    "This printer cannot print on {} mm tape. Install a TZe tape.",
-                    tape.width_mm
+                return Some(fl!(
+                    "this-printer-cannot-print-on-width-mm",
+                    width = tape.width_mm.to_string()
                 ));
             };
             document
@@ -383,7 +383,7 @@ fn obstacle(document: &Document, printers: &Printers) -> Option<String> {
                 .map(advice)
                 .or_else(|| match Media::for_width(document.width) {
                     Some(_) => None,
-                    None => Some("The label is not as wide as any tape.".to_owned()),
+                    None => Some(fl!("the-label-is-not-as-wide-as")),
                 })
         }
     }
@@ -417,14 +417,20 @@ fn details(document: &Document, printers: &Printers) -> String {
             .state
             .details()
             .and_then(|details| details.tape.as_ref())
-            .map(|tape| format!(" · {} mm {}", tape.width_mm, tape.kind));
+            .map(|tape| {
+                fl!(
+                    "printer-tape-detail",
+                    width = tape.width_mm.to_string(),
+                    kind = tape.kind.to_string()
+                )
+            });
         format!("{}{}", printer.model, tape.unwrap_or_default())
     });
-    format!(
-        "{} · label {} × {}",
-        printer.unwrap_or_else(|| "No printer".to_owned()),
-        document.width,
-        document.length
+    fl!(
+        "printer-label-width-length",
+        printer = printer.unwrap_or_else(|| fl!("no-printer")).to_string(),
+        width = document.width.to_string(),
+        length = document.length.to_string()
     )
 }
 

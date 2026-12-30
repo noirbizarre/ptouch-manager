@@ -1,5 +1,6 @@
 //! The thickness, pattern and fill of the selected line or shape.
 
+use crate::i18n::fl;
 use adw::glib;
 use adw::prelude::*;
 
@@ -25,9 +26,19 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     let group = adw::PreferencesGroup::new();
     // Zero removes the outline of a filled shape. A line stays visible: the
     // editor holds it above zero.
-    let thickness = spin("Thickness (mm)", 0.0, 20.0, 0.1, 1);
-    let pattern = combo("Pattern", &["Solid", "Dashed", "Dotted"]);
-    let fill = combo("Fill", &["None", "Black", "White"]);
+    let thickness = spin(&fl!("thickness-mm"), 0.0, 20.0, 0.1, 1);
+    let pattern = combo(
+        &fl!("pattern"),
+        &[
+            &fl!("line-pattern-solid"),
+            &fl!("line-pattern-dashed"),
+            &fl!("line-pattern-dotted"),
+        ],
+    );
+    let fill = combo(
+        &fl!("fill"),
+        &[&fl!("fill-none"), &fl!("fill-black"), &fl!("fill-white")],
+    );
     group.add(&thickness);
     group.add(&pattern);
     group.add(&fill);
@@ -73,9 +84,9 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         move |editor| {
             let selected = editor.selected();
             let settings = selected.and_then(|object| match object.content {
-                Content::Line(line) => Some(("Line", object.frame.height, line.pattern, None)),
+                Content::Line(line) => Some((fl!("line"), object.frame.height, line.pattern, None)),
                 Content::Shape(shape) => {
-                    Some(("Shape", shape.outline, shape.pattern, Some(shape.fill)))
+                    Some((fl!("shape"), shape.outline, shape.pattern, Some(shape.fill)))
                 }
                 _ => None,
             });
@@ -83,7 +94,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
             let Some((title, size, dashes, filling)) = settings else {
                 return;
             };
-            group.set_title(title);
+            group.set_title(&title);
             guard.show(|| {
                 show_length(&thickness, size);
                 let index = PATTERNS.iter().position(|choice| *choice == dashes);

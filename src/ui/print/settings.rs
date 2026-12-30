@@ -1,6 +1,7 @@
 //! The settings of a job. They offer what the printer can do, and keep the
 //! choices of the user until the application closes, except the copies.
 
+use crate::i18n::fl;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -43,16 +44,18 @@ pub(crate) struct Settings {
 pub(super) fn build() -> Settings {
     let group = adw::PreferencesGroup::new();
     let copies = adw::SpinRow::with_range(1.0, f64::from(MAX_COPIES), 1.0);
-    copies.set_title("Copies");
+    copies.set_title(&fl!("copies"));
     let cut = adw::ComboRow::builder()
-        .title("Cut Between Copies")
+        .title(fl!("cut-between-copies"))
         .model(&gtk::StringList::new(&[]))
         .build();
     let mirror = adw::SwitchRow::builder()
-        .title("Mirror")
-        .subtitle("For a clear tape read from the other side")
+        .title(fl!("mirror"))
+        .subtitle(fl!("for-a-clear-tape-read-from-the"))
         .build();
-    let quality = adw::SwitchRow::builder().title("High Resolution").build();
+    let quality = adw::SwitchRow::builder()
+        .title(fl!("high-resolution"))
+        .build();
     group.add(&copies);
     group.add(&cut);
     group.add(&mirror);
@@ -102,16 +105,17 @@ impl Settings {
         wanted.showing.set(true);
         if *wanted.cuts.borrow() != cuts {
             let names: Vec<_> = cuts.iter().map(|cut| name(*cut)).collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
             wanted.cuts.replace(cuts.clone());
             self.cut.set_model(Some(&gtk::StringList::new(&names)));
         }
         let position = cuts.iter().position(|offered| *offered == cut);
         self.cut.set_selected(position.unwrap_or(0) as u32);
         self.cut
-            .set_subtitle(if abilities.half_cut == Support::Unavailable {
-                "This tape cannot be half cut"
+            .set_subtitle(&if abilities.half_cut == Support::Unavailable {
+                fl!("this-tape-cannot-be-half-cut")
             } else {
-                ""
+                String::new()
             });
 
         let high_resolution =
@@ -122,10 +126,10 @@ impl Settings {
             .set_sensitive(abilities.high_resolution == Support::Available);
         self.quality.set_active(high_resolution);
         self.quality
-            .set_subtitle(if abilities.high_resolution == Support::Unavailable {
-                "Needs a laminated tape"
+            .set_subtitle(&if abilities.high_resolution == Support::Unavailable {
+                fl!("needs-a-laminated-tape")
             } else {
-                "180 × 360 dpi"
+                "180 × 360 dpi".to_owned()
             });
         wanted.showing.set(false);
 
@@ -139,11 +143,11 @@ impl Settings {
     }
 }
 
-fn name(cut: Cut) -> &'static str {
+fn name(cut: Cut) -> String {
     match cut {
-        Cut::Half => "Half cut",
-        Cut::Full => "Full cut",
-        Cut::Strip => "No cut, one strip",
-        Cut::None => "Never cut",
+        Cut::Half => fl!("half-cut"),
+        Cut::Full => fl!("full-cut"),
+        Cut::Strip => fl!("no-cut-one-strip"),
+        Cut::None => fl!("never-cut"),
     }
 }

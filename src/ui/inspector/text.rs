@@ -1,5 +1,6 @@
 //! The content and the style of the selected text.
 
+use crate::i18n::fl;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,7 +13,9 @@ use crate::editor::{Editor, TextField};
 use crate::ui::store::Store;
 
 /// The first choice of the font list: the font of the system.
-pub(super) const DEFAULT_FONT: &str = "Default";
+pub(super) fn default_font() -> String {
+    fl!("font-default")
+}
 /// The size a text takes when it stops fitting its box.
 pub(super) const FIXED_SIZE: f64 = 12.0;
 pub(super) const ALIGNMENTS: [Align; 3] = [Align::Left, Align::Center, Align::Right];
@@ -32,7 +35,7 @@ pub(crate) struct Group {
 }
 
 pub(super) fn build(editor: &Store<Editor>) -> Group {
-    let group = adw::PreferencesGroup::builder().title("Text").build();
+    let group = adw::PreferencesGroup::builder().title(fl!("text")).build();
 
     let content = gtk::TextView::builder()
         .accepts_tab(false)
@@ -45,7 +48,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         .build();
     // The history of the label undoes the typing: two would disagree.
     content.buffer().set_enable_undo(false);
-    content.update_property(&[gtk::accessible::Property::Label("Content")]);
+    content.update_property(&[gtk::accessible::Property::Label(&fl!("content"))]);
     let scrolled = gtk::ScrolledWindow::builder()
         .child(&content)
         .min_content_height(72)
@@ -55,7 +58,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     // A row, so that the field comes first: a group puts what is not a row
     // after its list.
     let row = adw::PreferencesRow::builder()
-        .title("Content")
+        .title(fl!("content"))
         .activatable(false)
         .focusable(false)
         .child(&scrolled)
@@ -63,33 +66,40 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         .build();
     group.add(&row);
 
-    let font = combo("Font", &[DEFAULT_FONT]);
+    let font = combo(&fl!("font"), &[&default_font()]);
     font.set_enable_search(true);
     font.set_expression(Some(gtk::PropertyExpression::new(
         gtk::StringObject::static_type(),
         None::<gtk::Expression>,
         "string",
     )));
-    let fit = adw::SwitchRow::builder().title("Fit to Box").build();
-    let size = spin("Size (points)", 1.0, 512.0, 1.0, 1);
-    let style = adw::ActionRow::builder().title("Style").build();
+    let fit = adw::SwitchRow::builder().title(fl!("fit-to-box")).build();
+    let size = spin(&fl!("size-points"), 1.0, 512.0, 1.0, 1);
+    let style = adw::ActionRow::builder().title(fl!("style")).build();
     let [bold, italic, underline] = [
-        ("format-text-bold-symbolic", "Bold"),
-        ("format-text-italic-symbolic", "Italic"),
-        ("format-text-underline-symbolic", "Underline"),
+        ("format-text-bold-symbolic", fl!("bold")),
+        ("format-text-italic-symbolic", fl!("italic")),
+        ("format-text-underline-symbolic", fl!("underline")),
     ]
     .map(|(icon, name)| {
         let button = gtk::ToggleButton::builder()
             .icon_name(icon)
-            .tooltip_text(name)
+            .tooltip_text(&name)
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(name)]);
+        button.update_property(&[gtk::accessible::Property::Label(&name)]);
         style.add_suffix(&button);
         button
     });
-    let align = combo("Alignment", &["Left", "Center", "Right"]);
+    let align = combo(
+        &fl!("alignment"),
+        &[
+            &fl!("alignment-left"),
+            &fl!("alignment-center"),
+            &fl!("alignment-right"),
+        ],
+    );
     group.add(&font);
     group.add(&fit);
     group.add(&size);
@@ -124,7 +134,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 return;
             };
             let name = name.string();
-            set(TextField::Font(if name == DEFAULT_FONT {
+            set(TextField::Font(if name == default_font().as_str() {
                 String::new()
             } else {
                 name.into()

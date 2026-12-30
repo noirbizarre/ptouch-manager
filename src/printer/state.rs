@@ -1,8 +1,7 @@
 //! Which printers are known, which one is selected and what each one is doing.
 
-use std::borrow::Cow;
-
 use super::{Details, Found, Link, PrinterId, Problem};
+use crate::i18n::fl;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum State {
@@ -33,19 +32,20 @@ impl State {
         }
     }
 
-    pub(crate) fn summary(&self) -> Cow<'static, str> {
-        let fixed = match self {
-            Self::Available => "Available",
-            Self::Querying(_) => "Reading status…",
-            Self::Ready(_) => "Ready",
-            Self::Printing(_, _, progress) if progress.copies > 1 => {
-                return format!("Printing {} of {}…", progress.copy, progress.copies).into();
-            }
-            Self::Printing(..) => "Printing…",
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Available => fl!("available"),
+            Self::Querying(_) => fl!("reading-status"),
+            Self::Ready(_) => fl!("ready"),
+            Self::Printing(_, _, progress) if progress.copies > 1 => fl!(
+                "printing-copy-of-copies",
+                copy = progress.copy.to_string(),
+                copies = progress.copies.to_string()
+            ),
+            Self::Printing(..) => fl!("printing"),
             Self::Failed(problem) => problem.summary(),
-            Self::Disconnected => "Disconnected",
-        };
-        fixed.into()
+            Self::Disconnected => fl!("disconnected"),
+        }
     }
 }
 

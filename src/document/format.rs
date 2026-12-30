@@ -17,26 +17,30 @@ const FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug, Error, Diagnostic)]
 pub(crate) enum FormatError {
-    #[error(
-        "the label was saved in format {found}, newer than the format {FORMAT_VERSION} read here"
-    )]
+    #[error("{}", crate::i18n::fl!("document-newer-format", found = .found.to_string(), read = FORMAT_VERSION.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::newer_format),
-        help("Update P-Touch Manager, then open the label again.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-newer-format-help")
+        )
     )]
     Newer { found: u32 },
 
-    #[error("this is not a readable label: {0}")]
+    #[error("{}", crate::i18n::fl!("document-malformed", cause = .0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::malformed),
-        help("Check that the file is a label saved by P-Touch Manager and is complete.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-malformed-help")
+        )
     )]
     Malformed(#[from] serde_json::Error),
 
-    #[error("two objects of the label share the id {0}")]
+    #[error("{}", crate::i18n::fl!("document-duplicate-id", cause = .0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::duplicate_id),
-        help("Give each object of the file its own id.")
+        help("{}", crate::i18n::fl!("document-duplicate-id-help"))
     )]
     DuplicateId(u64),
 }

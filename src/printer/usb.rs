@@ -583,6 +583,7 @@ mod tests {
         let found = found
             .as_ref()
             .map(|(model, problem)| (model.as_str(), problem.as_ref().map(Problem::summary)));
+        let expected = expected.map(|(model, problem)| (model, problem.map(str::to_owned)));
         assert_eq!(found, expected);
     }
 

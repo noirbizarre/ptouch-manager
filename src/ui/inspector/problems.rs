@@ -1,5 +1,6 @@
 //! What is wrong with the label, and what to do about it.
 
+use crate::i18n::fl;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -20,7 +21,9 @@ pub(crate) struct Group {
 }
 
 pub(super) fn build(editor: &Store<Editor>) -> Group {
-    let group = adw::PreferencesGroup::builder().title("Problems").build();
+    let group = adw::PreferencesGroup::builder()
+        .title(fl!("problems"))
+        .build();
     let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
     let shown: RefCell<Vec<Issue>> = RefCell::default();
     let store = editor.clone();

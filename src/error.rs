@@ -19,10 +19,13 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 pub(crate) enum Error {
     /// The application could not register with the session, which opening a
     /// file from the command line needs.
-    #[error("cannot start P-Touch Manager: {0}")]
+    #[error("{}", crate::i18n::fl!("error-start", cause = .0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::error::start),
-        help("Check that a D-Bus session is running, or start without a file.")
+        help(
+            "{}",
+            crate::i18n::fl!("error-start-help")
+        )
     )]
     Start(#[source] adw::glib::Error),
 }

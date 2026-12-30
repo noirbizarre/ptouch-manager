@@ -1,6 +1,7 @@
 //! Printers, without any GTK: what was found, what each one reports and which
 //! one is selected.
 
+use crate::i18n::fl;
 use ptouch_render::bitmap::LabelBitmap;
 
 mod problem;
@@ -26,7 +27,11 @@ pub(crate) enum Link {
 impl std::fmt::Display for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Usb { bus, address } => write!(f, "USB, bus {bus}, device {address}"),
+            Self::Usb { bus, address } => f.write_str(&fl!(
+                "usb-bus-bus-device-address",
+                bus = bus.to_string(),
+                address = address.to_string()
+            )),
         }
     }
 }

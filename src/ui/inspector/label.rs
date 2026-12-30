@@ -1,5 +1,6 @@
 //! The settings of the label, shown when no object is selected.
 
+use crate::i18n::fl;
 use adw::glib;
 use adw::prelude::*;
 
@@ -27,18 +28,21 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     let widths: Vec<_> = tapes.iter().map(|media| media.width.to_string()).collect();
     let widths: Vec<_> = widths.iter().map(String::as_str).collect();
 
-    let size = adw::PreferencesGroup::builder().title("Label").build();
-    let tape = combo("Tape Width", &widths);
-    let length = spin("Length (mm)", 1.0, 1000.0, 1.0, 1);
-    let orientation = combo("Orientation", &["Horizontal", "Vertical"]);
+    let size = adw::PreferencesGroup::builder().title(fl!("label")).build();
+    let tape = combo(&fl!("tape-width"), &widths);
+    let length = spin(&fl!("length-mm"), 1.0, 1000.0, 1.0, 1);
+    let orientation = combo(
+        &fl!("orientation"),
+        &[&fl!("orientation-horizontal"), &fl!("orientation-vertical")],
+    );
     size.add(&tape);
     size.add(&length);
     size.add(&orientation);
 
     let margins = adw::PreferencesGroup::builder()
-        .title("Margins (mm)")
+        .title(fl!("margins-mm"))
         .build();
-    let sides = Side::ALL.map(|side| spin(side.name(), 0.0, 500.0, 0.5, 1));
+    let sides = Side::ALL.map(|side| spin(&side.name(), 0.0, 500.0, 0.5, 1));
     for side in &sides {
         margins.add(side);
     }

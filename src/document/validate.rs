@@ -1,6 +1,7 @@
 //! What is wrong with a label and what to do about it. All problems are listed
 //! at once, so that fixing one does not reveal the next.
 
+use crate::i18n::fl;
 use miette::Diagnostic;
 use thiserror::Error;
 
@@ -35,6 +36,15 @@ fn validate_table(table: &Table, object: &Object, issues: &mut Vec<Issue>) {
 }
 
 /// The resolution of most printers, for a label of an unknown tape.
+/// The side is part of the sentence: translations do not build it from words.
+fn label_size(side: &str, value: Length) -> String {
+    if side == "width" {
+        fl!("document-label-size-width", value = value.to_string())
+    } else {
+        fl!("document-label-size-length", value = value.to_string())
+    }
+}
+
 const PRINT_DPI: u16 = 180;
 /// The fewest dots a module needs to be scanned reliably.
 const MODULE_DOTS: u32 = 2;
@@ -48,8 +58,12 @@ fn validate_code(code: &Code, object: &Object, dpi: u16, issues: &mut Vec<Issue>
         let (width, height) = code.box_for(scale)?;
         let length = |dots| Length::from_dots(dots, dpi).rounded_up();
         Some(match height {
-            Some(height) => format!("{} by {}", length(width), length(height)),
-            None => format!("{} wide", length(width)),
+            Some(height) => fl!(
+                "width-by-height",
+                width = length(width).to_string(),
+                height = length(height).to_string()
+            ),
+            None => fl!("width-wide", width = length(width).to_string()),
         })
     };
     let dots = |length: Length| length.dots(dpi).clamp(0, i64::from(u32::MAX)) as u32;
@@ -65,8 +79,12 @@ fn validate_code(code: &Code, object: &Object, dpi: u16, issues: &mut Vec<Issue>
             Some((across, down)) => {
                 let length = |dots| Length::from_dots(dots, dpi).rounded_up();
                 let needed = match down {
-                    Some(down) => format!("{} by {}", length(across), length(down)),
-                    None => format!("{} wide", length(across)),
+                    Some(down) => fl!(
+                        "width-by-height",
+                        width = length(across).to_string(),
+                        height = length(down).to_string()
+                    ),
+                    None => fl!("width-wide", width = length(across).to_string()),
                 };
                 issues.push(Issue::CodeFit { id, needed });
             }
@@ -87,112 +105,142 @@ const FONT_SIZES: std::ops::RangeInclusive<f64> = 0.1..=512.0;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Diagnostic)]
 pub(crate) enum Issue {
-    #[error("the label {side} is {value}")]
+    #[error("{}", label_size(side, *value))]
     #[diagnostic(
         code(ptouch_manager::document::label_size),
-        help("Use a value above 0 mm and at most 1000 mm.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-label-size-help")
+        )
     )]
     LabelSize { side: &'static str, value: Length },
 
-    #[error("the margins leave no room on the label")]
+    #[error("{}", crate::i18n::fl!("document-margins"))]
     #[diagnostic(
         code(ptouch_manager::document::margins),
-        help("Reduce the margins, or make the label larger. A margin cannot be negative.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-margins-help")
+        )
     )]
     Margins,
 
-    #[error("the label is designed for {label} tape, and the tape is {tape}")]
+    #[error("{}", crate::i18n::fl!("document-tape-width", label = .label.to_string(), tape = .tape.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::tape_width),
-        help("Install a {label} tape, or change the label width to {tape}.")
+        help("{}", crate::i18n::fl!("document-tape-width-help", label = label.to_string(), tape = tape.to_string()))
     )]
     TapeWidth { label: Length, tape: Length },
 
-    #[error("object {} has no usable size or position", id.0)]
+    #[error("{}", crate::i18n::fl!("document-object-geometry", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::object_geometry),
-        help("Give it a width and a height above 0 mm, within 1000 mm of the label.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-object-geometry-help")
+        )
     )]
     ObjectGeometry { id: ObjectId },
 
-    #[error("object {} extends outside the label", id.0)]
+    #[error("{}", crate::i18n::fl!("document-outside-label", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::outside_label),
-        help("Move it or make it smaller, or make the label longer.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-outside-label-help")
+        )
     )]
     OutsideLabel { id: ObjectId },
 
-    #[error("object {} extends into the margins", id.0)]
+    #[error("{}", crate::i18n::fl!("document-in-margins", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::in_margins),
-        help("Move it or make it smaller, or reduce the margins.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-in-margins-help")
+        )
     )]
     InMargins { id: ObjectId },
 
-    #[error("object {} extends beyond what the printer can print on this tape", id.0)]
+    #[error("{}", crate::i18n::fl!("document-unprintable", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::unprintable),
-        help("Keep it within the middle {printable} of the tape, or use a wider tape.")
+        help("{}", crate::i18n::fl!("document-unprintable-help", printable = printable.to_string()))
     )]
     Unprintable { id: ObjectId, printable: Length },
 
-    #[error("the font size of object {} is out of range", id.0)]
+    #[error("{}", crate::i18n::fl!("document-font-size", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::font_size),
-        help("Use a size from 0.1 to 512 points, or let the text fit its box.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-font-size-help")
+        )
     )]
     FontSize { id: ObjectId },
 
-    #[error("object {} has neither a usable outline nor a fill", id.0)]
+    #[error("{}", crate::i18n::fl!("document-invisible-shape", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::invisible_shape),
-        help("Give it an outline from 0 to 1000 mm thick, or a fill.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-invisible-shape-help")
+        )
     )]
     InvisibleShape { id: ObjectId },
 
-    #[error("the thickness or the corners of object {} are out of range", id.0)]
+    #[error("{}", crate::i18n::fl!("document-frame-size", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::frame_size),
-        help("Use a thickness from 0.05 to 20 mm and corners from 0.5 to 50 mm.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-frame-size-help")
+        )
     )]
     FrameSize { id: ObjectId },
 
-    #[error("the content of object {} does not suit its type of code", id.0)]
+    #[error("{}", crate::i18n::fl!("document-code-content", id = .id.0.to_string()))]
     #[diagnostic(code(ptouch_manager::document::code_content), help("{help}"))]
-    CodeContent { id: ObjectId, help: &'static str },
+    CodeContent { id: ObjectId, help: String },
 
-    #[error("the code of object {} does not fit in its box", id.0)]
+    #[error("{}", crate::i18n::fl!("document-code-fit", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::code_fit),
-        help("Make it at least {needed}, or shorten its content.")
+        help("{}", crate::i18n::fl!("document-code-fit-help", needed = needed.to_string()))
     )]
     CodeFit { id: ObjectId, needed: String },
 
-    #[error("the code of object {} may be too small to be scanned", id.0)]
+    #[error("{}", crate::i18n::fl!("document-code-small", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::code_small),
-        help("Make it at least {needed}, or shorten its content.")
+        help("{}", crate::i18n::fl!("document-code-fit-help", needed = needed.to_string()))
     )]
     CodeSmall { id: ObjectId, needed: String },
 
-    #[error("the code of object {} is slanted and may not be scanned", id.0)]
+    #[error("{}", crate::i18n::fl!("document-code-slanted", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::code_slanted),
-        help("Turn it by a quarter turn: 0, 90, 180 or 270°.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-code-slanted-help")
+        )
     )]
     CodeSlanted { id: ObjectId },
 
-    #[error("the cells of table {} do not make a grid", id.0)]
+    #[error("{}", crate::i18n::fl!("document-table-grid", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::table_grid),
-        help("Delete the table and add it again.")
+        help("{}", crate::i18n::fl!("document-table-grid-help"))
     )]
     TableGrid { id: ObjectId },
 
-    #[error("the text of row {row}, column {column} of table {} has no room", id.0)]
+    #[error("{}", crate::i18n::fl!("document-cell-room", row = .row.to_string(), column = .column.to_string(), id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::cell_room),
-        help("Enlarge the row or the column, or reduce the size of the text.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-cell-room-help")
+        )
     )]
     CellRoom {
         id: ObjectId,
@@ -200,10 +248,13 @@ pub(crate) enum Issue {
         column: usize,
     },
 
-    #[error("object {} has no image", id.0)]
+    #[error("{}", crate::i18n::fl!("document-empty-image", id = .id.0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::empty_image),
-        help("Choose an image file again, or delete the object.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-empty-image-help")
+        )
     )]
     EmptyImage { id: ObjectId },
 }

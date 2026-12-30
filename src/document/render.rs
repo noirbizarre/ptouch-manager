@@ -32,10 +32,13 @@ pub(crate) enum RenderError {
     #[diagnostic(transparent)]
     Invalid(#[from] Issue),
 
-    #[error("the label could not be drawn: {0}")]
+    #[error("{}", crate::i18n::fl!("document-render", cause = .0.to_string()))]
     #[diagnostic(
         code(ptouch_manager::document::render),
-        help("Check the images and fonts of the label, and enlarge very small objects.")
+        help(
+            "{}",
+            crate::i18n::fl!("document-render-help")
+        )
     )]
     Engine(#[from] ptouch_render::RenderError),
 }
