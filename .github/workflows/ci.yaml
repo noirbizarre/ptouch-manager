@@ -127,8 +127,10 @@ jobs:
           # The runner has no GPU, so GTK has to draw in software.
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
-        # The widget tests open windows, so they need a display server.
-        run: xvfb-run -a mise run cover --profile ci --lcov --output-path lcov.info
+        # The widget tests open windows, so they need a display server. Without
+        # -noreset, the server resets each time its last client leaves, which
+        # happens between tests, and refuses the test that connects meanwhile.
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" mise run cover --profile ci --lcov --output-path lcov.info
 
       # Debug runs need raw inputs even when a corrupt profile prevents generating lcov.info.
       - name: Upload coverage artifacts

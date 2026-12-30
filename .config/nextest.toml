@@ -14,3 +14,9 @@ final-status-level = "slow"
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# GTK now and then fails to connect to the display of CI. Only the tests that
+# need one are run again, and nextest reports them as flaky.
+[[profile.ci.overrides]]
+filter = 'test(/^ui::/)'
+retries = 1
