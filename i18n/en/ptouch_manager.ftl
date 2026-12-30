@@ -264,6 +264,7 @@ replace-image-file-mnemonic = _Replace…
 
 label = Label
 tape-width = Tape Width
+length-follows-content = Follow the Content
 orientation = Orientation
 orientation-horizontal = Horizontal
 orientation-vertical = Vertical

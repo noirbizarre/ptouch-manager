@@ -1967,6 +1967,24 @@ mod tests {
     }
 
     #[gtk::test]
+    fn a_label_can_follow_its_content() {
+        let open = with_text();
+        let fields = &open.0.inspector.label;
+        let document = || {
+            let editing = open.0.editing.snapshot();
+            editing.document().cloned().expect("open")
+        };
+
+        fields.follow.set_active(true);
+
+        assert!(document().auto_length);
+        assert!(!fields.length.is_sensitive());
+        // The text of 20 mm and the margins of the label.
+        assert_eq!(document().length, mm(24.0));
+        assert!((fields.length.value() - 24.0).abs() < 1e-9);
+    }
+
+    #[gtk::test]
     fn a_problem_is_listed_with_what_to_do_and_leads_to_its_object() {
         let open = with_text();
         let problems = &open.0.inspector.problems;

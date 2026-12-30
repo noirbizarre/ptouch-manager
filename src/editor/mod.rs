@@ -69,7 +69,9 @@ pub(crate) struct Editor {
 
 impl Editor {
     /// Start on a label that is in no file.
-    pub(crate) fn open(&mut self, document: Document) {
+    pub(crate) fn open(&mut self, mut document: Document) {
+        // Opening is no change to save.
+        document.settle();
         *self = Self {
             label: self.label + 1,
             saved: Some(Rc::new(document.clone())),
@@ -133,7 +135,7 @@ impl Editor {
         };
         let before = document.clone();
         change(document);
-        document.fit_frames();
+        document.settle();
         if *document == before {
             return;
         }
@@ -379,6 +381,12 @@ impl Editor {
         let Some(drag) = self.drag.take() else { return };
         if drag.pick.is_some() {
             self.select_cell(drag.pick);
+        }
+        // Only now: the label would move under the pointer during the gesture.
+        if let Some(document) = &mut self.document
+            && *document != *drag.before
+        {
+            document.settle();
         }
         if self
             .document

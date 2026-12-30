@@ -17,6 +17,7 @@ pub(crate) struct Group {
     pub(crate) size: adw::PreferencesGroup,
     pub(crate) margins: adw::PreferencesGroup,
     pub(crate) tape: adw::ComboRow,
+    pub(crate) follow: adw::SwitchRow,
     pub(crate) length: adw::SpinRow,
     pub(crate) orientation: adw::ComboRow,
     /// In the order of [`Side::ALL`].
@@ -30,12 +31,16 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
 
     let size = adw::PreferencesGroup::builder().title(fl!("label")).build();
     let tape = combo(&fl!("tape-width"), &widths);
+    let follow = adw::SwitchRow::builder()
+        .title(fl!("length-follows-content"))
+        .build();
     let length = spin(&fl!("length-mm"), 1.0, 1000.0, 1.0, 1);
     let orientation = combo(
         &fl!("orientation"),
         &[&fl!("orientation-horizontal"), &fl!("orientation-vertical")],
     );
     size.add(&tape);
+    size.add(&follow);
     size.add(&length);
     size.add(&orientation);
 
@@ -69,6 +74,18 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
             if !guard.showing() {
                 let length = Length::from_mm(row.value());
                 editor.update(|editor| editor.set_length(length));
+            }
+        }
+    ));
+    follow.connect_active_notify(glib::clone!(
+        #[strong]
+        editor,
+        #[strong]
+        guard,
+        move |row| {
+            if !guard.showing() {
+                let follows = row.is_active();
+                editor.update(|editor| editor.set_auto_length(follows));
             }
         }
     ));
@@ -109,6 +126,8 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         #[weak]
         tape,
         #[weak]
+        follow,
+        #[weak]
         length,
         #[weak]
         orientation,
@@ -131,6 +150,9 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 if let Some(index) = widths.iter().position(|width| *width == document.width) {
                     show_choice(&tape, index as u32);
                 }
+                follow.set_active(document.auto_length);
+                // Shown, but it is the content that sets it.
+                length.set_sensitive(!document.auto_length);
                 show_length(&length, document.length);
                 let turned = document.orientation == Orientation::Vertical;
                 show_choice(&orientation, u32::from(turned));
@@ -145,6 +167,7 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
         size,
         margins,
         tape,
+        follow,
         length,
         orientation,
         sides,
