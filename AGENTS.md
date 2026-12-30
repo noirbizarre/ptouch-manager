@@ -71,9 +71,10 @@ modules of the binary, not into a `lib.rs`.
 
 Commands are `GAction`s declared in `ui/window.rs`. A feature enables its action
 and connects it, and its button, menu item and shortcut follow. The window
-adapts at 720sp, where the inspector becomes an overlay, and at 500sp, where the
-palette also moves above the canvas. The tests in `ui/window.rs` cover both
-widths: extend them when you change the layout or an action. Widget tests use
+adapts at 720sp, where the inspector becomes an overlay. The palette
+stays centred under the label, and must fit the narrowest window, 360px. The
+tests in `ui/window.rs` cover these widths: extend them when you change the
+layout or an action. Widget tests use
 `#[gtk::test]`, and `mise test:headless` runs them without opening windows.
 
 ## Style

@@ -5,7 +5,7 @@ use adw::prelude::*;
 
 pub(super) fn build() -> gtk::Box {
     let palette = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
+        .halign(gtk::Align::Center)
         // Not the `toolbar` style: its spacing makes the tools wider than the
         // narrowest window.
         .margin_top(6)
