@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{FontSize, Length, Rotation};
+use super::{FontSize, Length, Rotation, Table};
 
 /// Identifies an object for as long as its label is open, whatever its order,
 /// so that a selection survives reordering.
@@ -291,7 +291,6 @@ fn kept() -> bool {
     true
 }
 
-/// Tables become a new variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Content {
@@ -301,6 +300,7 @@ pub(crate) enum Content {
     Shape(Shape),
     Frame(Frame),
     Code(Code),
+    Table(Table),
 }
 
 impl Content {

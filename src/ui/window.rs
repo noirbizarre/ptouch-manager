@@ -19,7 +19,7 @@ use super::{EDIT_SHORTCUTS, inspector, palette, print};
 use crate::document::{
     Content, Document, Length, Media, ShapeKind, Symbology, file_name, load_image,
 };
-use crate::editor::Editor as Editing;
+use crate::editor::{Editor as Editing, TableCommand};
 use crate::printer::{Backend, Printers, Problem, State};
 
 const APP_NAME: &str = "P-Touch Manager";
@@ -122,6 +122,7 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     show_label(&window, &editing, &pages, &title, &inspector_button);
     add_editor_actions(&window, &editing, &canvas);
     add_selection_actions(&window, &editing, &split, &inspector, &canvas);
+    add_table_actions(&window, &editing);
     add_image_actions(&window, &editing, &canvas, &toasts);
     add_edit_shortcuts(&window);
     add_printer_actions(&window, &printers);
@@ -350,9 +351,10 @@ fn add_editor_actions(window: &adw::ApplicationWindow, editing: &Store<Editing>,
     ));
     let mut actions = vec![add_text];
     type Add = fn(&mut Editing);
-    let shapes: [(&str, Add); 7] = [
+    let shapes: [(&str, Add); 8] = [
         ("add-line", Editing::add_line),
         ("add-frame", Editing::add_frame),
+        ("add-table", Editing::add_table),
         ("add-barcode", |editing| {
             editing.add_code(Symbology::Code128)
         }),
@@ -453,7 +455,7 @@ fn add_selection_actions(
                 state.snapshot().selected().map(|object| &object.content),
                 Some(Content::Code(_))
             );
-            // A text is typed on the label, a code in the properties.
+            // A text or a cell is typed on the label, a code in the properties.
             if code {
                 split.set_show_sidebar(true);
                 data.grab_focus();
@@ -465,7 +467,7 @@ fn add_selection_actions(
     actions.push((edit_text, |editing| {
         matches!(
             editing.selected().map(|object| &object.content),
-            Some(Content::Text(_) | Content::Code(_))
+            Some(Content::Text(_) | Content::Code(_) | Content::Table(_))
         )
     }));
 
@@ -475,6 +477,38 @@ fn add_selection_actions(
     editing.subscribe(move |editing| {
         for (action, allowed) in &actions {
             action.set_enabled(allowed(editing));
+        }
+    });
+}
+
+/// The commands on the rows, columns and cells of the selected table.
+fn add_table_actions(window: &adw::ApplicationWindow, editing: &Store<Editing>) {
+    let commands = [
+        ("table-insert-row-above", TableCommand::InsertRowAbove),
+        ("table-insert-row-below", TableCommand::InsertRowBelow),
+        ("table-remove-row", TableCommand::RemoveRow),
+        ("table-insert-column-left", TableCommand::InsertColumnLeft),
+        ("table-insert-column-right", TableCommand::InsertColumnRight),
+        ("table-remove-column", TableCommand::RemoveColumn),
+        ("table-merge-right", TableCommand::MergeRight),
+        ("table-merge-down", TableCommand::MergeDown),
+        ("table-split", TableCommand::Split),
+        ("table-equalize-rows", TableCommand::EqualizeRows),
+        ("table-equalize-columns", TableCommand::EqualizeColumns),
+    ];
+    let actions = commands.map(|(name, command)| {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(glib::clone!(
+            #[strong]
+            editing,
+            move |_, _| editing.update(|editing| editing.change_table(command))
+        ));
+        window.add_action(&action);
+        (action, command)
+    });
+    editing.subscribe(move |editing| {
+        for (action, command) in &actions {
+            action.set_enabled(editing.can_change_table(*command));
         }
     });
 }
@@ -1278,6 +1312,7 @@ mod tests {
             "add-frame",
             "add-barcode",
             "add-qr-code",
+            "add-table",
             "zoom-in",
             "zoom-out",
             "zoom-fit",
@@ -1366,6 +1401,7 @@ mod tests {
     #[case::frame("add-frame", "Frame")]
     #[case::barcode("add-barcode", "Code 128")]
     #[case::qr_code("add-qr-code", "QR Code")]
+    #[case::table("add-table", "Table")]
     fn each_shape_can_be_added_from_its_command(
         #[case] action: &'static str,
         #[case] name: &'static str,
@@ -1382,7 +1418,8 @@ mod tests {
             assert_eq!(crate::ui::canvas::kind(added), name);
             assert!(open.enabled("duplicate"));
             // Only a text and a code have a content to type.
-            assert_eq!(open.enabled("edit-text"), action.contains("code"));
+            let typed = action.contains("code") || action.contains("table");
+            assert_eq!(open.enabled("edit-text"), typed);
         });
     }
 
@@ -1608,6 +1645,134 @@ mod tests {
                 keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &modifiers]);
             }
         }
+    }
+
+    fn table_of(open: &Open) -> crate::document::Table {
+        match content(open) {
+            Content::Table(table) => table,
+            _ => panic!("a table"),
+        }
+    }
+
+    fn cell_text(open: &Open, row: usize, column: usize) -> String {
+        table_of(open)
+            .cell_at(row, column)
+            .expect("a cell")
+            .text
+            .clone()
+    }
+
+    #[gtk::test]
+    fn cells_are_typed_one_after_the_other() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-table");
+        open.activate("edit-text");
+        let field = open.0.canvas.text_field();
+        wait_until("the field has the keyboard", || field.is_focus());
+
+        field.buffer().insert_at_cursor("1");
+        press_in(&field, gtk::gdk::Key::Tab, gtk::gdk::ModifierType::empty());
+        field.buffer().insert_at_cursor("2");
+
+        assert_eq!(
+            (cell_text(&open, 0, 0), cell_text(&open, 0, 1)),
+            ("1".into(), "2".into())
+        );
+        press_in(
+            &field,
+            gtk::gdk::Key::ISO_Left_Tab,
+            gtk::gdk::ModifierType::SHIFT_MASK,
+        );
+        assert_eq!(typed(&field), "1");
+        press_in(
+            &field,
+            gtk::gdk::Key::Escape,
+            gtk::gdk::ModifierType::empty(),
+        );
+        assert!(!field.is_visible());
+    }
+
+    #[gtk::test]
+    fn a_cell_is_typed_in_its_middle() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-table");
+        open.activate("edit-text");
+        let field = open.0.canvas.text_field();
+        field.buffer().insert_at_cursor("1");
+        // Where the letter ends, from the left of the field.
+        let end = || {
+            let place = field.iter_location(&field.buffer().end_iter());
+            f64::from(
+                field
+                    .buffer_to_window_coords(gtk::TextWindowType::Widget, place.x(), place.y())
+                    .0,
+            )
+        };
+
+        wait_until("the letter is centred", || {
+            field.width() > 0 && (end() / f64::from(field.width()) - 0.5).abs() < 0.2
+        });
+    }
+
+    #[gtk::test]
+    fn the_typing_ends_past_the_last_cell() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-table");
+        open.activate("edit-text");
+        let field = open.0.canvas.text_field();
+
+        // Six cells.
+        for _ in 0..6 {
+            press_in(&field, gtk::gdk::Key::Tab, gtk::gdk::ModifierType::empty());
+        }
+
+        assert!(!field.is_visible());
+    }
+
+    #[gtk::test]
+    fn the_table_settings_change_the_table() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-table");
+        let fields = &open.0.inspector.table;
+        assert!(fields.group.is_visible() && fields.cell.is_visible());
+        assert!(!fields.column_width.is_visible());
+        assert!(!open.enabled("table-insert-row-above"));
+        assert!(open.enabled("table-equalize-rows"));
+
+        open.0
+            .editing
+            .update(|editing| editing.select_cell(Some((0, 0))));
+        assert!(fields.column_width.is_visible());
+        fields.bold.set_active(true);
+        fields.outer.set_value(0.0);
+        fields.inner.set_value(1.0);
+        fields.italic.set_active(true);
+        fields.underline.set_active(true);
+        fields.align.set_selected(2);
+        fields.font.set_selected(0);
+        fields.fit.set_active(false);
+        fields.size.set_value(8.0);
+        fields.column_width.set_value(5.0);
+        fields.row_height.set_value(3.0);
+        open.activate("table-merge-right");
+        open.activate("table-split");
+        open.activate("table-insert-row-below");
+        open.activate("table-insert-column-right");
+
+        let table = table_of(&open);
+        assert!(table.bold && table.italic && table.underline);
+        assert_eq!((table.outer, table.inner), (Length::ZERO, mm(1.0)));
+        assert_eq!(table.align, Align::Right);
+        assert_eq!(table.size.map(FontSize::points), Some(8.0));
+        use crate::document::Axis;
+        assert_eq!((table.count(Axis::Row), table.count(Axis::Column)), (3, 4));
+        open.activate("table-remove-row");
+        open.activate("table-remove-column");
+        assert_eq!(table_of(&open).count(Axis::Column), 3);
     }
 
     #[gtk::test]

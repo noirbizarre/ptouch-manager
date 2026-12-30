@@ -1,13 +1,17 @@
 //! What is under the pointer, and how dragging it changes an object.
 
 use super::view::{Point, View};
-use crate::document::{Content, Fill, Length, Object, ObjectId, Rect, Rotation, ShapeKind};
+use crate::document::{
+    Axis, Cell, Content, Fill, Length, Object, ObjectId, Position, Rect, Rotation, ShapeKind,
+};
 
 /// How far from the centre of a handle the pointer still takes it, in pixels.
 const HANDLE_REACH: f64 = 8.0;
 /// How far outside an object the pointer still takes it, so that a thin one can
 /// be clicked.
 const OBJECT_REACH: f64 = 3.0;
+/// How far from a line of a table the pointer still takes it.
+const LINE_REACH: f64 = 4.0;
 /// Positions and sizes set with the pointer fall on tenths of a millimetre.
 const SNAP: i64 = 100;
 /// Resizing does not go below this.
@@ -115,6 +119,76 @@ pub(crate) fn handle_at(view: View, object: &Object, point: Point) -> Option<Han
         .copied()
         .filter(|handle| distance(handle) <= HANDLE_REACH)
         .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+/// A distance seen from an upright object: along its width and its height.
+pub(crate) fn local(rotation: Rotation, dx: Length, dy: Length) -> (Length, Length) {
+    let (u, v) = axes(rotation);
+    let (dx, dy) = (dx.um() as f64, dy.um() as f64);
+    let length = |value: f64| Length::from_um(value.round() as i64);
+    (length(dx * u.0 + dy * u.1), length(dx * v.0 + dy * v.1))
+}
+
+/// Where the pointer is in an upright object, in pixels from its top left.
+fn inside(view: View, object: &Object, point: Point) -> (f64, f64) {
+    let center = center(view, object.frame);
+    let (u, v) = axes(object.rotation);
+    let (dx, dy) = (point.x - center.x, point.y - center.y);
+    (
+        dx * u.0 + dy * u.1 + view.pixels(object.frame.width) / 2.0,
+        dx * v.0 + dy * v.1 + view.pixels(object.frame.height) / 2.0,
+    )
+}
+
+/// The cell of a table under a screen position.
+pub(crate) fn cell_at(view: View, object: &Object, point: Point) -> Option<Position> {
+    let Content::Table(table) = &object.content else {
+        return None;
+    };
+    let (x, y) = inside(view, object, point);
+    let track = |axis, total: Length, at: f64| {
+        let edges = table.edges(axis, total);
+        edges
+            .windows(2)
+            .position(|pair| at >= view.pixels(pair[0]) && at <= view.pixels(pair[1]))
+    };
+    let column = track(Axis::Column, object.frame.width, x)?;
+    let row = track(Axis::Row, object.frame.height, y)?;
+    table.cell_at(row, column).map(Cell::position)
+}
+
+/// The line between two rows or columns under a screen position: the row or
+/// column that follows it. A merged cell has none across it.
+pub(crate) fn line_at(view: View, object: &Object, point: Point) -> Option<(Axis, usize)> {
+    let Content::Table(table) = &object.content else {
+        return None;
+    };
+    let (x, y) = inside(view, object, point);
+    let frame = object.frame;
+    let near = |axis, total: Length, at: f64| {
+        let edges = table.edges(axis, total);
+        (1..edges.len() - 1).find(|&index| (view.pixels(edges[index]) - at).abs() <= LINE_REACH)
+    };
+    // The other coordinate tells which part of the line is under the pointer.
+    let part = |axis, total: Length, at: f64| {
+        let edges = table.edges(axis, total);
+        edges
+            .windows(2)
+            .position(|pair| at >= view.pixels(pair[0]) && at <= view.pixels(pair[1]))
+    };
+    if let Some(index) = near(Axis::Column, frame.width, x)
+        && let Some(row) = part(Axis::Row, frame.height, y)
+        && table.cell_at(row, index - 1) != table.cell_at(row, index)
+    {
+        return Some((Axis::Column, index));
+    }
+    if let Some(index) = near(Axis::Row, frame.height, y)
+        && let Some(column) = part(Axis::Column, frame.width, x)
+        && table.cell_at(index - 1, column) != table.cell_at(index, column)
+    {
+        return Some((Axis::Row, index));
+    }
+    None
 }
 
 /// The frontmost object under a screen position.

@@ -14,6 +14,7 @@ mod load;
 mod media;
 mod object;
 mod render;
+mod table;
 mod units;
 mod validate;
 
@@ -26,6 +27,7 @@ pub(crate) use object::{
     Pattern, Rect, Shape, ShapeKind, Symbology, Text,
 };
 pub(crate) use render::RenderError;
+pub(crate) use table::{Axis, Cell, MAX_TRACKS, Position, Table};
 pub(crate) use units::{FontSize, Length, Rotation};
 pub(crate) use validate::Issue;
 

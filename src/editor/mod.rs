@@ -9,14 +9,18 @@ pub(crate) mod view;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub(crate) use commands::{CodeField, FrameField, StrokeField, TextField};
+pub(crate) use commands::{
+    CodeField, FrameField, StrokeField, TableCommand, TableField, TextField,
+};
 pub(crate) use label::Side;
 
 use drag::Handle;
 pub(crate) use drag::{Direction, Hover};
 use view::{Point, View, Zoom};
 
-use crate::document::{Content, Document, Length, Object, ObjectId, Rect, Rotation};
+use crate::document::{
+    Axis, Cell, Content, Document, Length, Object, ObjectId, Position, Rect, Rotation, Table,
+};
 
 /// How many steps can be undone.
 const HISTORY: usize = 100;
@@ -35,6 +39,10 @@ struct Drag {
     /// Whether the object is a frame that follows the label.
     follow: bool,
     handle: Option<Handle>,
+    /// The line of a table being moved, and the table as it was.
+    line: Option<(Axis, usize, Table)>,
+    /// The cell to choose if the pointer is released where it was pressed.
+    pick: Option<Position>,
     /// What undoing the gesture goes back to.
     before: Rc<Document>,
 }
@@ -43,6 +51,8 @@ struct Drag {
 pub(crate) struct Editor {
     document: Option<Document>,
     selected: Option<ObjectId>,
+    /// The chosen cell of the selected table, by where it starts.
+    cell: Option<Position>,
     pub(crate) zoom: Zoom,
     drag: Option<Drag>,
     /// Shared, because the state is copied at every change.
@@ -108,6 +118,7 @@ impl Editor {
     pub(crate) fn select(&mut self, id: Option<ObjectId>) {
         if self.selected != id {
             self.group = None;
+            self.cell = None;
         }
         self.selected = id;
     }
@@ -169,6 +180,46 @@ impl Editor {
         {
             self.selected = None;
         }
+        self.keep_cell();
+    }
+
+    /// The chosen cell of the selected table.
+    pub(crate) fn cell(&self) -> Option<Position> {
+        self.cell
+    }
+
+    /// Choose a cell of the selected table, by any position it covers.
+    pub(crate) fn select_cell(&mut self, position: Option<Position>) {
+        let cell = self.cell;
+        self.cell = position;
+        self.keep_cell();
+        // Typing in another cell is another step.
+        if self.cell != cell {
+            self.group = None;
+        }
+    }
+
+    /// Choose the cell under `point`, when the selected table is there.
+    pub(crate) fn select_cell_at(&mut self, view: View, point: Point) {
+        let cell = self
+            .selected()
+            .and_then(|object| drag::cell_at(view, object, point));
+        if cell.is_some() {
+            self.select_cell(cell);
+        }
+    }
+
+    /// After a change, the chosen position may be in another cell, or gone.
+    fn keep_cell(&mut self) {
+        let cell = self.cell.and_then(|(row, column)| {
+            let Content::Table(table) = &self.selected()?.content else {
+                return None;
+            };
+            let row = row.min(table.count(Axis::Row) - 1);
+            let column = column.min(table.count(Axis::Column) - 1);
+            table.cell_at(row, column).map(Cell::position)
+        });
+        self.cell = cell;
     }
 
     /// Select the next object from back to front, or the previous one. `false`
@@ -214,6 +265,18 @@ impl Editor {
             .document
             .as_ref()
             .and_then(|document| document.object(id));
+        if handle.is_none()
+            && self.selected == Some(id)
+            && let Some(object) = object
+            && let Some((axis, _)) = drag::line_at(view, object, point)
+        {
+            // A line between columns is pulled across the width.
+            let across = match axis {
+                Axis::Column => Handle { x: 1, y: 0 },
+                Axis::Row => Handle { x: 0, y: 1 },
+            };
+            return Hover::Side(across.direction(object.rotation));
+        }
         match (object, handle) {
             (Some(object), Some(_)) if matches!(object.content, Content::Line(_)) => Hover::End,
             (Some(object), Some(handle)) => Hover::Side(handle.direction(object.rotation)),
@@ -229,13 +292,28 @@ impl Editor {
             return;
         };
         let target = self.target(view, point);
-        let drag = target.and_then(|(object, handle)| {
+        // Cells and lines are taken once their table is selected.
+        let selected = self.selected;
+        let drag = target.and_then(|(id, handle)| {
+            let object = document.object(id)?;
+            let inside = (handle.is_none() && selected == Some(id)).then_some(object);
+            let line = inside.and_then(|object| {
+                let (axis, index) = drag::line_at(view, object, point)?;
+                match &object.content {
+                    Content::Table(table) => Some((axis, index, table.clone())),
+                    _ => None,
+                }
+            });
             Some(Drag {
-                object,
-                start: document.object(object)?.frame,
-                rotation: document.object(object)?.rotation,
-                follow: following(document.object(object)?),
+                object: id,
+                start: object.frame,
+                rotation: object.rotation,
+                follow: following(object),
                 handle,
+                pick: inside
+                    .filter(|_| line.is_none())
+                    .and_then(|object| drag::cell_at(view, object, point)),
+                line,
                 before: Rc::new(document.clone()),
             })
         });
@@ -247,18 +325,31 @@ impl Editor {
     /// Move or resize, by the distance travelled since the press. `keep` holds
     /// the proportions, which an image always does.
     pub(crate) fn drag(&mut self, view: View, dx: f64, dy: f64, keep: bool) {
-        let (Some(current), Some(document)) = (&self.drag, &mut self.document) else {
+        let (Some(current), Some(document)) = (&mut self.drag, &mut self.document) else {
             return;
         };
         // A click that trembles must not move anything.
         if dx.abs() < 1.0 && dy.abs() < 1.0 {
             return;
         }
+        current.pick = None;
         let size = document.size();
         let Some(object) = document.object_mut(current.object) else {
             return;
         };
         let (dx, dy) = (view.length(dx), view.length(dy));
+        if let Some((axis, index, start)) = &current.line {
+            if let Content::Table(table) = &mut object.content {
+                let (across, down) = drag::local(current.rotation, dx, dy);
+                let (delta, total) = match axis {
+                    Axis::Column => (across, current.start.width),
+                    Axis::Row => (down, current.start.height),
+                };
+                *table = start.clone();
+                table.move_line(*axis, *index, delta, total);
+            }
+            return;
+        }
         let proportional = keep || object.content.proportional();
         match current.handle {
             // Its ends go where the pointer takes them.
@@ -286,6 +377,9 @@ impl Editor {
     /// End the gesture, which then counts as one step to undo.
     pub(crate) fn release(&mut self) {
         let Some(drag) = self.drag.take() else { return };
+        if drag.pick.is_some() {
+            self.select_cell(drag.pick);
+        }
         if self
             .document
             .as_ref()

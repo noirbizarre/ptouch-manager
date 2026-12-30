@@ -6,7 +6,33 @@ use thiserror::Error;
 
 use super::{
     Code, Content, Document, Fill, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect,
+    Table,
 };
+
+/// The smallest room in which a text can still be read.
+const CELL_ROOM: Length = Length::from_um(1_000);
+
+fn validate_table(table: &Table, object: &Object, issues: &mut Vec<Issue>) {
+    let id = object.id();
+    if !table.is_sound() {
+        issues.push(Issue::TableGrid { id });
+        return;
+    }
+    // The height of the capitals of a text of a fixed size.
+    let capitals = table
+        .size
+        .map_or(Length::ZERO, |size| Length::from_mm(size.points() * 0.25));
+    for cell in table.cells() {
+        let (across, down) = table.text_room(cell, object.frame.width, object.frame.height);
+        if !cell.text.trim().is_empty() && (across < CELL_ROOM || down < CELL_ROOM.max(capitals)) {
+            issues.push(Issue::CellRoom {
+                id,
+                row: cell.row + 1,
+                column: cell.column + 1,
+            });
+        }
+    }
+}
 
 /// The resolution of most printers, for a label of an unknown tape.
 const PRINT_DPI: u16 = 180;
@@ -156,6 +182,24 @@ pub(crate) enum Issue {
     )]
     CodeSlanted { id: ObjectId },
 
+    #[error("the cells of table {} do not make a grid", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::table_grid),
+        help("Delete the table and add it again.")
+    )]
+    TableGrid { id: ObjectId },
+
+    #[error("the text of row {row}, column {column} of table {} has no room", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::cell_room),
+        help("Enlarge the row or the column, or reduce the size of the text.")
+    )]
+    CellRoom {
+        id: ObjectId,
+        row: usize,
+        column: usize,
+    },
+
     #[error("object {} has no image", id.0)]
     #[diagnostic(
         code(ptouch_manager::document::empty_image),
@@ -179,6 +223,8 @@ impl Issue {
             | Self::CodeFit { id, .. }
             | Self::CodeSmall { id, .. }
             | Self::CodeSlanted { id }
+            | Self::TableGrid { id }
+            | Self::CellRoom { id, .. }
             | Self::EmptyImage { id } => Some(*id),
             Self::LabelSize { .. } | Self::Margins | Self::TapeWidth { .. } => None,
         }
@@ -196,6 +242,7 @@ impl Issue {
                 | Self::FrameSize { .. }
                 | Self::CodeContent { .. }
                 | Self::CodeFit { .. }
+                | Self::TableGrid { .. }
                 | Self::EmptyImage { .. }
         )
     }
@@ -261,6 +308,7 @@ impl Document {
             }
             // A line is all frame, which is checked below.
             Content::Line(_) | Content::Shape(_) | Content::Frame(_) => {}
+            Content::Table(table) => validate_table(table, object, issues),
             Content::Code(code) => {
                 let dpi = media
                     .copied()
@@ -562,5 +610,33 @@ mod tests {
             Some(text) => assert!(issues[0].to_string().contains(text), "{issues:?}"),
             None => assert_eq!(issues, []),
         }
+    }
+
+    #[rstest::rstest]
+    #[case::room(40.0, 9.0, 0)]
+    #[case::too_narrow(4.0, 9.0, 2)]
+    #[case::too_low(40.0, 1.0, 2)]
+    fn a_cell_without_room_is_reported(
+        #[case] width: f64,
+        #[case] height: f64,
+        #[case] expected: usize,
+    ) {
+        let mm = Length::from_mm;
+        let mut table = Table::new(1, 2);
+        table.set_cell_text((0, 0), "A".into());
+        table.set_cell_text((0, 1), "B".into());
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(
+            Rect::new(Length::ZERO, Length::ZERO, mm(width), mm(height)),
+            Content::Table(table),
+        );
+
+        let issues = document.validate(None);
+        let cells = issues
+            .iter()
+            .filter(|issue| matches!(issue, Issue::CellRoom { .. }))
+            .count();
+
+        assert_eq!(cells, expected);
     }
 }

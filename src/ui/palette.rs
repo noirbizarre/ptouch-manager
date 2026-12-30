@@ -21,6 +21,7 @@ pub(super) fn build() -> gtk::Box {
         (Icon::Ellipse, "Add Ellipse", "win.add-ellipse"),
         (Icon::Triangle, "Add Triangle", "win.add-triangle"),
         (Icon::Frame, "Add Frame", "win.add-frame"),
+        (Icon::Table, "Add Table", "win.add-table"),
         (Icon::Barcode, "Add Barcode", "win.add-barcode"),
         (Icon::QrCode, "Add QR Code", "win.add-qr-code"),
     ] {
@@ -37,6 +38,7 @@ enum Icon {
     Ellipse,
     Triangle,
     Frame,
+    Table,
     Barcode,
     QrCode,
 }
@@ -81,6 +83,15 @@ fn drawn(icon: Icon) -> gtk::DrawingArea {
             Icon::Frame => {
                 context.rectangle(0.75, 2.75, 14.5, 10.5);
                 context.rectangle(3.75, 5.75, 8.5, 4.5);
+            }
+            Icon::Table => {
+                context.rectangle(1.75, 2.75, 12.5, 10.5);
+                context.move_to(1.75, 6.25);
+                context.line_to(14.25, 6.25);
+                context.move_to(1.75, 9.75);
+                context.line_to(14.25, 9.75);
+                context.move_to(8.0, 2.75);
+                context.line_to(8.0, 13.25);
             }
             Icon::Barcode => {
                 for (x, width) in [(1.0, 2.0), (4.0, 1.0), (6.0, 3.0), (10.0, 1.0), (12.0, 3.0)] {
@@ -153,6 +164,7 @@ mod tests {
                 "win.add-ellipse",
                 "win.add-triangle",
                 "win.add-frame",
+                "win.add-table",
                 "win.add-barcode",
                 "win.add-qr-code",
             ]

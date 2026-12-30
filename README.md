@@ -19,7 +19,7 @@ A GTK4 and libadwaita user interface for Brother P-Touch label printers on Linux
 using [ptouch-rs](https://github.com/vowstar/ptouch-rs).
 It detects Brother P-touch printers on USB and shows their status and tape. A new
 label takes the width of the installed tape and is 50 mm long. You can add texts,
-images, lines, shapes, frames, barcodes and QR codes, select, move, resize, rotate,
+images, lines, shapes, frames, tables, barcodes and QR codes, select, move, resize, rotate,
 duplicate and delete them, and change the settings of the label. You can save a label to a file and open it again, and
 preview it and print it on a USB printer.
 
@@ -80,6 +80,19 @@ box: printing waits until then. You are warned when a code
 may be too small to be scanned, or is turned by other than a quarter turn. Scan a
 printed label before making many.
 
+## Tables
+
+A new table has two rows and three columns. Click it to select it, then click a
+cell to choose it, or double-click a cell to type its text. `Tab` and
+`Shift+Tab` type in the next or previous cell. Drag a line between two cells to
+share their size differently.
+
+The properties hold the font, style and alignment of the whole table and the
+thickness of its border and inner lines, zero drawing none. For the chosen cell,
+they set the width of its column and the height of its row, insert or delete
+rows and columns, and merge or split cells. All the texts have one size, the
+largest with which each fits its cell, unless you set it.
+
 ## Label canvas
 
 Click an object to select it, drag it to move it, and drag a handle to resize it.
@@ -102,7 +115,7 @@ settings of the selected object, or those of the label when nothing is selected.
 | Arrows | Move the selected object by 1 mm |
 | `Shift` + arrows | Move it by 0.1 mm |
 | `Alt` + arrows | Resize it by 1 mm |
-| `Enter` | Type the selected text, or edit the content of a code |
+| `Enter` | Type the selected text or cell, or edit the content of a code |
 | `Menu`, `Shift+F10` | Open the menu of the selected object |
 | `Escape` | Deselect |
 
