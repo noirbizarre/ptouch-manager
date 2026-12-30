@@ -107,6 +107,12 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
                 fl!("width-mm")
             });
             height.set_visible(!line);
+            // The side of a text that its content sets is shown, not edited.
+            let side = editor
+                .document()
+                .and_then(|document| document.text_side(object));
+            width.set_sensitive(side != Some(true));
+            height.set_sensitive(side != Some(false));
             guard.show(|| {
                 show_length(&x, object.frame.x);
                 show_length(&y, object.frame.y);

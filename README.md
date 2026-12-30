@@ -100,11 +100,12 @@ largest with which each fits its cell, unless you set it.
 
 ## Label length
 
-A label has a fixed length, or follows its content: turn on **Follow the
-Content** in the properties of the label. It then holds its content with the
-margins at both ends, from 4.4 mm to 1000 mm, and the content moves to stay
-between them. A frame that follows the label surrounds the content. The length is
-recomputed at the end of a drag, and an empty label keeps its length.
+A new label follows its content: it holds it with the margins at both ends,
+from 4.4 mm to 1000 mm, and the content moves to stay between them. A text grows
+along the tape as you type, its letters keeping their size. A frame that follows
+the label surrounds the content. The length is recomputed at the end of a drag,
+and an empty label keeps its length. Turn off **Follow the Content** in the
+properties of the label to choose a fixed length.
 
 ## Label canvas
 

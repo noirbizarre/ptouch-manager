@@ -2,12 +2,13 @@
 //! it takes and its dots, as `ptouch-render` draws them.
 
 use crate::i18n::fl;
-use std::cell::RefCell;
 
 use ptouch_render::barcode::{BarcodeSpec, BarcodeSymbology, QrEccLevel};
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::frame::FrameFill;
 use ptouch_render::text::TextRenderer;
+
+use super::render::with_renderer;
 
 use super::{Code, Correction, Symbology};
 
@@ -15,12 +16,6 @@ use super::{Code, Correction, Symbology};
 const LINEAR_QUIET: u32 = 8;
 /// No code this wide fits a label.
 const WIDEST: u32 = 65_536;
-
-thread_local! {
-    /// The engine asks for a text renderer even to draw bars alone, and making
-    /// one is slow.
-    static PROBE: RefCell<Option<TextRenderer>> = const { RefCell::new(None) };
-}
 
 impl Symbology {
     /// In the order they are offered.
@@ -152,8 +147,8 @@ impl Code {
         spec.human_readable = false;
         spec.bearer_bar = false;
         spec.fill = FrameFill::None;
-        PROBE.with_borrow_mut(|renderer| {
-            let renderer = renderer.get_or_insert_with(TextRenderer::new);
+        // The engine asks for a text renderer even to draw bars alone.
+        with_renderer(|renderer| {
             let mut fits = |width, height| spec.raster(width, height, 180, "", renderer).is_ok();
             if self.symbology.two_dimensional() {
                 // Larger than the largest symbol of either type.

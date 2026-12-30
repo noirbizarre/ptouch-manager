@@ -1010,7 +1010,7 @@ fn a_following_label_takes_the_length_of_its_content() {
     editor.add_text();
 
     // The text and the margins of 2 mm at both ends.
-    assert_eq!(length(&editor), mm(24.0));
+    assert_eq!(length(&editor), frame(&editor).width + mm(4.0));
     assert_eq!(frame(&editor).x, mm(2.0));
 }
 
@@ -1039,8 +1039,8 @@ fn a_new_object_is_not_limited_by_a_short_label() {
 #[test]
 fn the_length_changes_when_a_drag_ends_not_during_it() {
     let mut editor = following_editor();
-    editor.add_shape(ShapeKind::Rectangle);
-    editor.add_text();
+    editor.add_line();
+    editor.add_line();
     let before = length(&editor);
     let from = middle(&editor);
 
@@ -1059,10 +1059,12 @@ fn a_label_that_no_longer_follows_keeps_its_length() {
     let mut editor = following_editor();
     editor.add_text();
 
+    let before = length(&editor);
+
     editor.set_auto_length(false);
     editor.delete();
 
-    assert_eq!(length(&editor), mm(24.0));
+    assert_eq!(length(&editor), before);
 }
 
 #[test]
@@ -1079,4 +1081,26 @@ fn opening_a_label_settles_its_length_without_a_change_to_save() {
 
     assert_eq!(length(&editor), mm(10.0));
     assert!(!editor.modified());
+}
+
+#[test]
+fn a_second_text_on_a_following_label_does_not_hide_the_first() {
+    let mut editor = following_editor();
+    editor.add_text();
+    let first = frame(&editor);
+
+    editor.add_text();
+
+    assert_ne!(frame(&editor), first);
+}
+
+#[test]
+fn typing_makes_a_following_label_longer() {
+    let mut editor = following_editor();
+    editor.add_text();
+    let before = length(&editor);
+
+    editor.set_text(TextField::Content("Port 1 to the switch".into()));
+
+    assert!(length(&editor) > before);
 }

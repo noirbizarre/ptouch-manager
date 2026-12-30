@@ -5,6 +5,8 @@
 //! offset from the centre: an object that overflows is then cut off, where a
 //! slot of its own size would make the engine reject the label.
 
+use std::cell::RefCell;
+
 use miette::Diagnostic;
 use ptouch_render::bitmap::LabelBitmap;
 use ptouch_render::document::{DOCUMENT_VERSION, LabelDocument, LabelElement, LabelObject};
@@ -41,6 +43,16 @@ pub(crate) enum RenderError {
         )
     )]
     Engine(#[from] ptouch_render::RenderError),
+}
+
+thread_local! {
+    /// Loading the fonts takes too long to be done at every measure.
+    static MEASURING: RefCell<Option<TextRenderer>> = const { RefCell::new(None) };
+}
+
+/// Run `measure` with the renderer kept for measuring.
+pub(super) fn with_renderer<T>(measure: impl FnOnce(&mut TextRenderer) -> T) -> T {
+    MEASURING.with_borrow_mut(|renderer| measure(renderer.get_or_insert_with(TextRenderer::new)))
 }
 
 impl Document {
@@ -126,6 +138,38 @@ impl Document {
             dpi,
         };
         label.render(&media, renderer)
+    }
+
+    /// The room the ink of a text takes along one side of its box, the other
+    /// side being `fixed`: the width of a box of that height when `wide`, else
+    /// its height. `None` without ink.
+    pub(super) fn text_extent(text: &Text, fixed: Length, wide: bool) -> Option<Length> {
+        const DPI: u16 = 180;
+        /// Left around the ink, so that rounding does not shrink the letters.
+        const SLACK: u32 = 2;
+        let lines = text.content.lines().count().max(1);
+        let longest = text
+            .content
+            .lines()
+            .map(|line| line.chars().count())
+            .max()?;
+        // Along the lines, or across them.
+        let count = if wide { longest } else { lines };
+        let each = match text.size {
+            Some(size) => size.points() * 25.4 / 72.0,
+            // Letters fitted to the box are no larger than it is.
+            None => fixed.mm(),
+        };
+        // Generous: an ink cut by the box would be measured too short.
+        let free = Length::from_mm(((count + 2) as f64 * each * 2.0).min(900.0));
+        let (width, height) = if wide { (free, fixed) } else { (fixed, free) };
+        let content = Content::Text(text.clone());
+        let bitmap =
+            with_renderer(|renderer| Self::render_content(&content, width, height, DPI, renderer))
+                .ok()?;
+        let (ink_width, ink_height) = ink_size(&bitmap)?;
+        let ink = if wide { ink_width } else { ink_height };
+        Some(Length::from_dots(ink + SLACK, DPI).rounded_up())
     }
 
     /// The dots a white fill covers in an upright object of `width` by
