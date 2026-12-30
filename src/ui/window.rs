@@ -36,7 +36,6 @@ pub(super) struct Editor {
     pub(super) window: adw::ApplicationWindow,
     pages: gtk::Stack,
     split: adw::OverlaySplitView,
-    areas: gtk::Box,
     palette: gtk::Box,
     title: adw::WindowTitle,
     inspector_button: gtk::ToggleButton,
@@ -66,11 +65,12 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
     let header = header(&title, &inspector_button, &printing);
 
     let palette = palette::build();
-    let areas = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    areas.append(&palette);
+    // The palette is under the label, not over it: it never hides what is drawn.
+    let areas = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let editing = Store::<Editing>::default();
     let canvas = Canvas::new(&editing);
     areas.append(&canvas_area(&canvas));
+    areas.append(&palette);
 
     let inspector = inspector::build(&printers, &editing);
     let split = adw::OverlaySplitView::builder()
@@ -111,26 +111,9 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         .content(&content)
         .build();
 
-    // Only the last matching breakpoint applies, so the narrow one repeats what
-    // the medium one sets.
     let medium = breakpoint(720.0);
     medium.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(medium);
-
-    let narrow = breakpoint(500.0);
-    narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-    // The palette moves above the canvas to give it the full width.
-    narrow.add_setter(
-        &areas,
-        "orientation",
-        Some(&gtk::Orientation::Vertical.to_value()),
-    );
-    narrow.add_setter(
-        &palette,
-        "orientation",
-        Some(&gtk::Orientation::Horizontal.to_value()),
-    );
-    window.add_breakpoint(narrow);
 
     add_actions(&window, &split);
     // Before printing watches the window close: changes are asked about first.
@@ -148,7 +131,6 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         window,
         pages,
         split,
-        areas,
         palette,
         title,
         inspector_button,
@@ -1812,23 +1794,32 @@ mod tests {
     }
 
     #[rstest]
-    #[case::wide_shows_everything_side_by_side(1000, false, gtk::Orientation::Horizontal)]
-    #[case::medium_overlays_the_inspector(700, true, gtk::Orientation::Horizontal)]
-    #[case::narrow_also_moves_the_palette_above(400, true, gtk::Orientation::Vertical)]
+    #[case::wide_shows_everything_side_by_side(1000, false)]
+    #[case::medium_overlays_the_inspector(700, true)]
+    #[case::narrow_keeps_every_tool(360, true)]
     #[gtk::test]
-    fn the_layout_adapts_to_the_width(
-        #[case] width: i32,
-        #[case] collapsed: bool,
-        #[case] areas: gtk::Orientation,
-    ) {
+    fn the_layout_adapts_to_the_width(#[case] width: i32, #[case] collapsed: bool) {
         let open = Open::sized(width, 560);
         open.activate("new");
 
         wait_until("the breakpoint applies", || {
-            open.0.split.is_collapsed() == collapsed && open.0.areas.orientation() == areas
+            open.0.split.is_collapsed() == collapsed && open.0.palette.width() > 0
         });
-        // The palette runs across the direction in which it sits beside the canvas.
-        assert_ne!(open.0.palette.orientation(), areas);
+        let area = open.0.palette.parent().expect("an area");
+        let bounds = open
+            .0
+            .palette
+            .compute_bounds(&area)
+            .expect("the palette is shown");
+        // Centred at the bottom, and whole.
+        let under = area.height() as f32 - bounds.y() - bounds.height();
+        assert!(
+            (under - open.0.palette.margin_bottom() as f32).abs() <= 1.0,
+            "{under}"
+        );
+        let left = bounds.x();
+        let right = area.width() as f32 - bounds.x() - bounds.width();
+        assert!(left >= 0.0 && (left - right).abs() <= 1.0, "{left} {right}");
     }
 
     #[gtk::test]
