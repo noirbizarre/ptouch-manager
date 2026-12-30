@@ -2,8 +2,8 @@
 
 use super::{Editor, drag, follow, kept_on};
 use crate::document::{
-    Content, Document, Fill, Frame, FrameKind, Image, Length, Line, Loaded, Object, ObjectId,
-    Pattern, Rect, Rotation, Shape, ShapeKind, Text,
+    Code, Content, Correction, Document, Fill, Frame, FrameKind, Image, Length, Line, Loaded,
+    Object, ObjectId, Pattern, Rect, Rotation, Shape, ShapeKind, Symbology, Text,
 };
 
 /// The box of a new text, when the label has the room.
@@ -50,6 +50,10 @@ impl TextField {
 /// The length of a new line and the side of a new shape, when there is room.
 const NEW_LINE_LENGTH: Length = Length::from_um(20_000);
 const NEW_SHAPE_SIDE: Length = Length::from_um(8_000);
+/// The size of a new code, when there is room: enough for two dots a module of
+/// its sample.
+const NEW_CODE_HEIGHT: Length = Length::from_um(10_000);
+const NEW_BARCODE_WIDTH: Length = Length::from_um(30_000);
 /// The corners of a new frame.
 const NEW_CORNER: Length = Length::from_um(2_000);
 /// Thick enough to print as more than a row or two of dots at 180 dpi.
@@ -91,6 +95,56 @@ impl StrokeField {
             }
             _ => {}
         }
+    }
+}
+
+/// A setting of a code, with its new value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CodeField {
+    Symbology(Symbology),
+    Data(String),
+    QuietZone(bool),
+    Caption(bool),
+    CheckDigit(bool),
+    BearerBars(bool),
+    Correction(Correction),
+}
+
+impl CodeField {
+    fn apply(self, object: &mut Object) {
+        let Content::Code(code) = &mut object.content else {
+            return;
+        };
+        match self {
+            Self::Symbology(value) => {
+                let was = code.symbology.two_dimensional();
+                code.symbology = value;
+                if was != value.two_dimensional() {
+                    object.frame = reshaped(object.frame, value);
+                }
+            }
+            Self::Data(value) => code.data = value,
+            Self::QuietZone(value) => code.quiet_zone = value,
+            Self::Caption(value) => code.caption = value,
+            Self::CheckDigit(value) => code.check_digit = value,
+            Self::BearerBars(value) => code.bearer_bars = value,
+            Self::Correction(value) => code.correction = value,
+        }
+    }
+}
+
+/// The box of a code that changed between squares and bars: a square, or wide
+/// enough for bars, around the same centre and as high as before.
+fn reshaped(frame: Rect, symbology: Symbology) -> Rect {
+    let width = if symbology.two_dimensional() {
+        frame.height
+    } else {
+        NEW_BARCODE_WIDTH
+    };
+    Rect {
+        x: frame.x + (frame.width - width).half(),
+        width,
+        ..frame
     }
 }
 
@@ -226,6 +280,27 @@ impl Editor {
         });
     }
 
+    /// Add a code in the middle of the label and select it.
+    pub(crate) fn add_code(&mut self, symbology: Symbology) {
+        self.add(Content::Code(Code::new(symbology)), |room| {
+            let height = NEW_CODE_HEIGHT.min(room.height).max(CASCADE);
+            if symbology.two_dimensional() {
+                let side = height.min(room.width);
+                (side, side)
+            } else {
+                (NEW_BARCODE_WIDTH.min(room.width).max(CASCADE), height)
+            }
+        });
+    }
+
+    pub(crate) fn set_code(&mut self, field: CodeField) {
+        let group = match field {
+            CodeField::Data(_) => Some((self.selected, "code content")),
+            _ => None,
+        };
+        self.change_selected(group, |object| field.apply(object));
+    }
+
     fn add(&mut self, content: Content, size: impl FnOnce(Rect) -> (Length, Length)) {
         let mut added = None;
         self.change(None, |document| {
@@ -345,7 +420,7 @@ impl Editor {
     /// An image keeps its proportions: its height follows.
     pub(crate) fn set_width(&mut self, width: Length) {
         self.change_selected(Some((self.selected, "width")), |object| {
-            if let Content::Image(_) = object.content {
+            if object.content.proportional() {
                 let ratio = width.um() as f64 / object.frame.width.um().max(1) as f64;
                 let height = object.frame.height.um() as f64 * ratio;
                 object.frame.height = Length::from_um(height.round() as i64);
@@ -357,7 +432,7 @@ impl Editor {
     /// An image keeps its proportions: its width follows.
     pub(crate) fn set_height(&mut self, height: Length) {
         self.change_selected(Some((self.selected, "height")), |object| {
-            if let Content::Image(_) = object.content {
+            if object.content.proportional() {
                 let ratio = height.um() as f64 / object.frame.height.um().max(1) as f64;
                 let width = object.frame.width.um() as f64 * ratio;
                 object.frame.width = Length::from_um(width.round() as i64);
@@ -387,7 +462,7 @@ impl Editor {
     /// Resize the selected object from its right and bottom sides.
     pub(crate) fn grow(&mut self, width: Length, height: Length) {
         self.change_selected(Some((self.selected, "grow")), |object| {
-            let proportional = matches!(object.content, Content::Image(_));
+            let proportional = object.content.proportional();
             // The height of a line is its thickness, set on its own.
             let height = match object.content {
                 Content::Line(_) => Length::ZERO,

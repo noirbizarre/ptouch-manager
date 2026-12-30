@@ -16,7 +16,9 @@ use super::inspector::Inspector;
 use super::printers::Controller;
 use super::store::Store;
 use super::{EDIT_SHORTCUTS, inspector, palette, print};
-use crate::document::{Content, Document, Length, Media, ShapeKind, file_name, load_image};
+use crate::document::{
+    Content, Document, Length, Media, ShapeKind, Symbology, file_name, load_image,
+};
 use crate::editor::Editor as Editing;
 use crate::printer::{Backend, Printers, Problem, State};
 
@@ -366,9 +368,13 @@ fn add_editor_actions(window: &adw::ApplicationWindow, editing: &Store<Editing>,
     ));
     let mut actions = vec![add_text];
     type Add = fn(&mut Editing);
-    let shapes: [(&str, Add); 5] = [
+    let shapes: [(&str, Add); 7] = [
         ("add-line", Editing::add_line),
         ("add-frame", Editing::add_frame),
+        ("add-barcode", |editing| {
+            editing.add_code(Symbology::Code128)
+        }),
+        ("add-qr-code", |editing| editing.add_code(Symbology::QrCode)),
         ("add-rectangle", |editing| {
             editing.add_shape(ShapeKind::Rectangle)
         }),
@@ -451,20 +457,32 @@ fn add_selection_actions(
 
     let edit_text = gio::SimpleAction::new("edit-text", None);
     let content = inspector.text.content.clone();
+    let data = inspector.code.data.clone();
+    let state = editing.clone();
     edit_text.connect_activate(glib::clone!(
         #[weak]
         split,
         #[weak]
         content,
+        #[weak]
+        data,
         move |_, _| {
             split.set_show_sidebar(true);
-            content.grab_focus();
+            let code = matches!(
+                state.snapshot().selected().map(|object| &object.content),
+                Some(Content::Code(_))
+            );
+            if code {
+                data.grab_focus();
+            } else {
+                content.grab_focus();
+            }
         }
     ));
     actions.push((edit_text, |editing| {
         matches!(
             editing.selected().map(|object| &object.content),
-            Some(Content::Text(_))
+            Some(Content::Text(_) | Content::Code(_))
         )
     }));
 
@@ -1275,6 +1293,8 @@ mod tests {
             "add-ellipse",
             "add-triangle",
             "add-frame",
+            "add-barcode",
+            "add-qr-code",
             "zoom-in",
             "zoom-out",
             "zoom-fit",
@@ -1361,6 +1381,8 @@ mod tests {
     #[case::ellipse("add-ellipse", "Ellipse")]
     #[case::triangle("add-triangle", "Triangle")]
     #[case::frame("add-frame", "Frame")]
+    #[case::barcode("add-barcode", "Code 128")]
+    #[case::qr_code("add-qr-code", "QR Code")]
     fn each_shape_can_be_added_from_its_command(
         #[case] action: &'static str,
         #[case] name: &'static str,
@@ -1375,7 +1397,9 @@ mod tests {
             let editing = open.0.editing.snapshot();
             let added = editing.selected().expect("selected");
             assert_eq!(crate::ui::canvas::kind(added), name);
-            assert!(open.enabled("duplicate") && !open.enabled("edit-text"));
+            assert!(open.enabled("duplicate"));
+            // Only a text and a code have a content to type.
+            assert_eq!(open.enabled("edit-text"), action.contains("code"));
         });
     }
 
@@ -1452,6 +1476,57 @@ mod tests {
         open.0.inspector.geometry.x.set_value(5.0);
 
         assert!(!open.0.inspector.frame.follow.is_active());
+    }
+
+    #[gtk::test]
+    fn the_code_settings_change_the_code() {
+        let open = Open::new();
+        open.activate("new");
+        open.activate("add-qr-code");
+        let fields = &open.0.inspector.code;
+        assert!(fields.group.is_visible() && !open.0.inspector.text.group.is_visible());
+        assert_eq!(fields.group.title(), "Two-Dimensional Code");
+        assert!(fields.correction.is_visible() && !fields.caption.is_visible());
+        fields.data.set_text("rack 4");
+        assert!(fields.quiet_zone.is_active());
+        fields.quiet_zone.set_active(false);
+        fields.correction.set_selected(3);
+
+        // Code 39, then ITF: each has a setting of its own.
+        fields.symbology.set_selected(3);
+        assert_eq!(fields.group.title(), "Barcode");
+        assert!(fields.check_digit.is_visible() && !fields.correction.is_visible());
+        fields.check_digit.set_active(true);
+        fields.caption.set_active(false);
+        fields.symbology.set_selected(8);
+        assert!(fields.bearer_bars.is_visible());
+        fields.bearer_bars.set_active(true);
+
+        let Content::Code(code) = content(&open) else {
+            panic!("a code");
+        };
+        assert_eq!(code.data, "rack 4");
+        assert_eq!(code.symbology, Symbology::Itf);
+        assert_eq!(code.correction, crate::document::Correction::High);
+        assert!(code.check_digit && code.bearer_bars && !code.caption && !code.quiet_zone);
+    }
+
+    #[gtk::test]
+    fn a_wrong_content_is_reported_and_blocks_printing() {
+        let (_printers, open) = printable(12);
+        open.activate("delete");
+        open.activate("add-barcode");
+
+        // EAN-13 takes digits, not letters.
+        open.0.inspector.code.data.set_text("rack");
+        open.0.inspector.code.symbology.set_selected(5);
+        open.activate("print");
+
+        assert!(open.0.inspector.problems.group.is_visible());
+        wait_until("the reason is shown", || {
+            open.0.preview.obstacle.is_visible()
+        });
+        assert!(!can_print(&open));
     }
 
     #[gtk::test]

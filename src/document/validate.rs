@@ -5,8 +5,52 @@ use miette::Diagnostic;
 use thiserror::Error;
 
 use super::{
-    Content, Document, Fill, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect,
+    Code, Content, Document, Fill, Length, MAX_LENGTH, Media, Object, ObjectId, Orientation, Rect,
 };
+
+/// The resolution of most printers, for a label of an unknown tape.
+const PRINT_DPI: u16 = 180;
+/// The fewest dots a module needs to be scanned reliably.
+const MODULE_DOTS: u32 = 2;
+
+fn validate_code(code: &Code, object: &Object, dpi: u16, issues: &mut Vec<Issue>) {
+    let id = object.id();
+    if object.rotation.degrees() % 90 != 0 {
+        issues.push(Issue::CodeSlanted { id });
+    }
+    let needed = |scale| {
+        let (width, height) = code.box_for(scale)?;
+        let length = |dots| Length::from_dots(dots, dpi).rounded_up();
+        Some(match height {
+            Some(height) => format!("{} by {}", length(width), length(height)),
+            None => format!("{} wide", length(width)),
+        })
+    };
+    let dots = |length: Length| length.dots(dpi).clamp(0, i64::from(u32::MAX)) as u32;
+    let frame = object.frame;
+    match code.module_dots(dots(frame.width), dots(frame.height)) {
+        Some(scale) if scale >= MODULE_DOTS => {}
+        Some(_) => {
+            if let Some(needed) = needed(MODULE_DOTS) {
+                issues.push(Issue::CodeSmall { id, needed });
+            }
+        }
+        None => match code.modules() {
+            Some((across, down)) => {
+                let length = |dots| Length::from_dots(dots, dpi).rounded_up();
+                let needed = match down {
+                    Some(down) => format!("{} by {}", length(across), length(down)),
+                    None => format!("{} wide", length(across)),
+                };
+                issues.push(Issue::CodeFit { id, needed });
+            }
+            None => issues.push(Issue::CodeContent {
+                id,
+                help: code.symbology.accepted(),
+            }),
+        },
+    }
+}
 
 /// The sizes `ptouch-render` accepts for a frame, in micrometres.
 const FRAME_THICKNESS: std::ops::RangeInclusive<i64> = 50..=20_000;
@@ -87,6 +131,31 @@ pub(crate) enum Issue {
     )]
     FrameSize { id: ObjectId },
 
+    #[error("the content of object {} does not suit its type of code", id.0)]
+    #[diagnostic(code(ptouch_manager::document::code_content), help("{help}"))]
+    CodeContent { id: ObjectId, help: &'static str },
+
+    #[error("the code of object {} does not fit in its box", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::code_fit),
+        help("Make it at least {needed}, or shorten its content.")
+    )]
+    CodeFit { id: ObjectId, needed: String },
+
+    #[error("the code of object {} may be too small to be scanned", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::code_small),
+        help("Make it at least {needed}, or shorten its content.")
+    )]
+    CodeSmall { id: ObjectId, needed: String },
+
+    #[error("the code of object {} is slanted and may not be scanned", id.0)]
+    #[diagnostic(
+        code(ptouch_manager::document::code_slanted),
+        help("Turn it by a quarter turn: 0, 90, 180 or 270°.")
+    )]
+    CodeSlanted { id: ObjectId },
+
     #[error("object {} has no image", id.0)]
     #[diagnostic(
         code(ptouch_manager::document::empty_image),
@@ -106,6 +175,10 @@ impl Issue {
             | Self::FontSize { id }
             | Self::InvisibleShape { id }
             | Self::FrameSize { id }
+            | Self::CodeContent { id, .. }
+            | Self::CodeFit { id, .. }
+            | Self::CodeSmall { id, .. }
+            | Self::CodeSlanted { id }
             | Self::EmptyImage { id } => Some(*id),
             Self::LabelSize { .. } | Self::Margins | Self::TapeWidth { .. } => None,
         }
@@ -121,6 +194,8 @@ impl Issue {
                 | Self::FontSize { .. }
                 | Self::InvisibleShape { .. }
                 | Self::FrameSize { .. }
+                | Self::CodeContent { .. }
+                | Self::CodeFit { .. }
                 | Self::EmptyImage { .. }
         )
     }
@@ -186,6 +261,13 @@ impl Document {
             }
             // A line is all frame, which is checked below.
             Content::Line(_) | Content::Shape(_) | Content::Frame(_) => {}
+            Content::Code(code) => {
+                let dpi = media
+                    .copied()
+                    .or_else(|| Media::for_width(self.width))
+                    .map_or(PRINT_DPI, |media| media.dpi);
+                validate_code(code, object, dpi, issues);
+            }
         }
 
         if let Content::Shape(shape) = &object.content
@@ -445,5 +527,40 @@ mod tests {
         let issues = document.validate(None);
 
         assert_eq!(issues.contains(&Issue::FrameSize { id }), refused);
+    }
+
+    #[rstest::rstest]
+    #[case::readable("P-Touch", 9.0, 0, None)]
+    #[case::small("P-Touch", 5.0, 0, Some("may be too small"))]
+    #[case::too_small("P-Touch", 2.0, 0, Some("does not fit"))]
+    #[case::wrong_content("", 9.0, 0, Some("does not suit"))]
+    #[case::slanted("P-Touch", 9.0, 45, Some("slanted"))]
+    fn a_code_that_cannot_be_scanned_is_reported(
+        #[case] data: &str,
+        #[case] side: f64,
+        #[case] degrees: i32,
+        #[case] expected: Option<&str>,
+    ) {
+        let mm = Length::from_mm;
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        let id = document.add(
+            Rect::new(mm(10.0), mm(1.0), mm(side), mm(side)),
+            Content::Code(Code {
+                data: data.into(),
+                ..Code::new(crate::document::Symbology::QrCode)
+            }),
+        );
+        document.object_mut(id).expect("added").rotation = degrees.into();
+
+        let issues: Vec<_> = document
+            .validate(None)
+            .into_iter()
+            .filter(|issue| issue.to_string().contains("code"))
+            .collect();
+
+        match expected {
+            Some(text) => assert!(issues[0].to_string().contains(text), "{issues:?}"),
+            None => assert_eq!(issues, []),
+        }
     }
 }

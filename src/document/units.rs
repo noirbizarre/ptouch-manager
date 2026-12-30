@@ -56,6 +56,11 @@ impl Length {
         (self.0 as f64 * f64::from(dpi) / MICROMETRES_PER_INCH).round() as i64
     }
 
+    /// To the tenth of a millimetre above, for a size that is at least needed.
+    pub(crate) fn rounded_up(self) -> Self {
+        Self::from_mm((self.mm() * 10.0).ceil() / 10.0)
+    }
+
     /// To the nearest tenth of a millimetre, for showing to the user.
     pub(crate) fn rounded(self) -> Self {
         Self::from_mm((self.mm() * 10.0).round() / 10.0)

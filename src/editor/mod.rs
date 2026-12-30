@@ -9,7 +9,7 @@ pub(crate) mod view;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub(crate) use commands::{FrameField, StrokeField, TextField};
+pub(crate) use commands::{CodeField, FrameField, StrokeField, TextField};
 pub(crate) use label::Side;
 
 use drag::Handle;
@@ -259,7 +259,7 @@ impl Editor {
             return;
         };
         let (dx, dy) = (view.length(dx), view.length(dy));
-        let proportional = keep || matches!(object.content, Content::Image(_));
+        let proportional = keep || object.content.proportional();
         match current.handle {
             // Its ends go where the pointer takes them.
             Some(handle) if matches!(object.content, Content::Line(_)) => {

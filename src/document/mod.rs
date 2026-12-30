@@ -7,6 +7,7 @@
 // most of this model, and do not exist yet.
 #![allow(dead_code, unused_imports)]
 
+mod code;
 mod file;
 mod format;
 mod load;
@@ -21,8 +22,8 @@ pub(crate) use format::FormatError;
 pub(crate) use load::{LoadError, Loaded, load as load_image};
 pub(crate) use media::Media;
 pub(crate) use object::{
-    Align, Content, Fill, Frame, FrameKind, Image, Line, Object, ObjectId, Pattern, Rect, Shape,
-    ShapeKind, Text,
+    Align, Code, Content, Correction, Fill, Frame, FrameKind, Image, Line, Object, ObjectId,
+    Pattern, Rect, Shape, ShapeKind, Symbology, Text,
 };
 pub(crate) use render::RenderError;
 pub(crate) use units::{FontSize, Length, Rotation};

@@ -1,4 +1,4 @@
-//! What a label holds: positioned texts, images, lines, shapes and frames.
+//! What a label holds: positioned texts, images, lines, shapes, frames and codes.
 
 use std::sync::Arc;
 
@@ -235,7 +235,63 @@ pub(crate) struct Frame {
     pub(crate) follow: bool,
 }
 
-/// Barcodes and tables become new variants.
+/// The type of a barcode or two-dimensional code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Symbology {
+    #[default]
+    QrCode,
+    DataMatrix,
+    Code128,
+    Code39,
+    Code93,
+    Ean13,
+    Ean8,
+    UpcA,
+    Itf,
+    Codabar,
+}
+
+/// How much of a QR code may be damaged and still be read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Correction {
+    Low,
+    #[default]
+    Medium,
+    Quartile,
+    High,
+}
+
+/// A barcode or a two-dimensional code, always on a white background. Each
+/// setting is kept when the type changes, for the types it applies to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Code {
+    pub(crate) symbology: Symbology,
+    pub(crate) data: String,
+    /// Keep the blank around the code that scanners expect. Without it, the
+    /// code can be larger in the same box.
+    #[serde(default = "kept")]
+    pub(crate) quiet_zone: bool,
+    /// Write the content under the bars.
+    #[serde(default)]
+    pub(crate) caption: bool,
+    /// Code 39 only.
+    #[serde(default)]
+    pub(crate) check_digit: bool,
+    /// The bars above and below an ITF code.
+    #[serde(default)]
+    pub(crate) bearer_bars: bool,
+    /// QR code only.
+    #[serde(default)]
+    pub(crate) correction: Correction,
+}
+
+fn kept() -> bool {
+    true
+}
+
+/// Tables become a new variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Content {
@@ -244,6 +300,18 @@ pub(crate) enum Content {
     Line(Line),
     Shape(Shape),
     Frame(Frame),
+    Code(Code),
+}
+
+impl Content {
+    /// Whether a resize keeps the ratio of width to height.
+    pub(crate) fn proportional(&self) -> bool {
+        match self {
+            Self::Image(_) => true,
+            Self::Code(code) => code.symbology.two_dimensional(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

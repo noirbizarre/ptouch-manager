@@ -2,7 +2,7 @@
 
 use super::Editor;
 use super::commands::fitted;
-use crate::document::{Content, Document, Length, Margins, Media, ObjectId, Orientation, Rect};
+use crate::document::{Document, Length, Margins, Media, ObjectId, Orientation, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -130,15 +130,15 @@ impl Editor {
                 let frame = object.frame;
                 let center_x = moved(frame.x + frame.width.half(), old_width, width);
                 let center_y = moved(frame.y + frame.height.half(), old_height, height);
-                let (new_width, new_height) = match object.content {
-                    Content::Image(_) if frame.width > room.width || frame.height > room.height => {
-                        let proportions = frame.width.um() as f64 / frame.height.um().max(1) as f64;
-                        fitted(proportions, room.width, room.height)
-                    }
-                    Content::Image(_) => (frame.width, frame.height),
-                    Content::Text(_) | Content::Line(_) | Content::Shape(_) | Content::Frame(_) => {
-                        (frame.width.min(room.width), frame.height.min(room.height))
-                    }
+                let proportional = object.content.proportional();
+                let fits = frame.width <= room.width && frame.height <= room.height;
+                let (new_width, new_height) = if !proportional {
+                    (frame.width.min(room.width), frame.height.min(room.height))
+                } else if fits {
+                    (frame.width, frame.height)
+                } else {
+                    let proportions = frame.width.um() as f64 / frame.height.um().max(1) as f64;
+                    fitted(proportions, room.width, room.height)
                 };
                 let inside = |center: Length, side: Length, start: Length, span: Length| {
                     (center - side.half()).min(start + span - side).max(start)

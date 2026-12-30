@@ -6,7 +6,12 @@ use adw::prelude::*;
 pub(super) fn build() -> gtk::Box {
     let palette = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .css_classes(["toolbar"])
+        // Not the `toolbar` style: its spacing makes the tools wider than the
+        // narrowest window.
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
         .build();
     palette.append(&tool("insert-text-symbolic", "Add Text", "win.add-text"));
     palette.append(&tool("insert-image-symbolic", "Add Image", "win.add-image"));
@@ -16,6 +21,8 @@ pub(super) fn build() -> gtk::Box {
         (Icon::Ellipse, "Add Ellipse", "win.add-ellipse"),
         (Icon::Triangle, "Add Triangle", "win.add-triangle"),
         (Icon::Frame, "Add Frame", "win.add-frame"),
+        (Icon::Barcode, "Add Barcode", "win.add-barcode"),
+        (Icon::QrCode, "Add QR Code", "win.add-qr-code"),
     ] {
         palette.append(&button(&drawn(icon), name, action));
     }
@@ -30,6 +37,8 @@ enum Icon {
     Ellipse,
     Triangle,
     Frame,
+    Barcode,
+    QrCode,
 }
 
 /// A picture drawn in the colour of the text, so that it follows the theme and
@@ -50,6 +59,11 @@ fn drawn(icon: Icon) -> gtk::DrawingArea {
             color.alpha().into(),
         );
         context.set_line_width(1.5);
+        // The codes are made of filled squares and bars.
+        let block = |x: f64, y: f64, width: f64, height: f64| {
+            context.rectangle(x, y, width, height);
+            let _ = context.fill();
+        };
         match icon {
             Icon::Line => {
                 context.move_to(2.0, 14.0);
@@ -68,6 +82,27 @@ fn drawn(icon: Icon) -> gtk::DrawingArea {
                 context.rectangle(0.75, 2.75, 14.5, 10.5);
                 context.rectangle(3.75, 5.75, 8.5, 4.5);
             }
+            Icon::Barcode => {
+                for (x, width) in [(1.0, 2.0), (4.0, 1.0), (6.0, 3.0), (10.0, 1.0), (12.0, 3.0)] {
+                    block(x, 3.0, width, 10.0);
+                }
+            }
+            Icon::QrCode => {
+                for (x, y) in [(2.75, 2.75), (10.25, 2.75), (2.75, 10.25)] {
+                    context.rectangle(x, y, 3.0, 3.0);
+                }
+                // Before the first block, which would fill them.
+                let _ = context.stroke();
+                for (x, y) in [
+                    (9.0, 9.0),
+                    (12.5, 9.0),
+                    (10.75, 10.75),
+                    (9.0, 12.5),
+                    (12.5, 12.5),
+                ] {
+                    block(x, y, 1.75, 1.75);
+                }
+            }
         }
         // Fails only for a broken surface, which GTK reports itself.
         let _ = context.stroke();
@@ -84,6 +119,7 @@ fn button(icon: &impl IsA<gtk::Widget>, name: &str, action: &str) -> gtk::Button
         .child(icon)
         .tooltip_text(name)
         .action_name(action)
+        .css_classes(["flat"])
         .build();
     // An icon alone gives a screen reader nothing to announce, and a child of
     // its own loses the look of an icon button.
@@ -117,6 +153,8 @@ mod tests {
                 "win.add-ellipse",
                 "win.add-triangle",
                 "win.add-frame",
+                "win.add-barcode",
+                "win.add-qr-code",
             ]
         );
     }

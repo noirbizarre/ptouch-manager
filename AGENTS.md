@@ -30,7 +30,8 @@ src/
 ├── document/   the label, without GTK
 │   ├── mod.rs        the label and the order of its objects
 │   ├── units.rs      physical lengths and rotations
-│   ├── object.rs     texts, images, lines, shapes, frames and their geometry
+│   ├── object.rs     texts, images, lines, shapes, frames, codes and their geometry
+│   ├── code.rs       what each type of code accepts, its modules and dots
 │   ├── load.rs       reading an image file
 │   ├── file.rs       reading and writing label files
 │   ├── media.rs      the tape and its print area

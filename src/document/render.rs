@@ -20,8 +20,8 @@ use ptouch_render::text::{DEFAULT_LINE_SPACING, TextAlign, TextEffect, TextRende
 use thiserror::Error;
 
 use super::{
-    Align, Content, Document, Fill, Frame, FrameKind, Issue, Length, Media, Object, Orientation,
-    Pattern, Rect, Shape, ShapeKind, Text,
+    Align, Code, Content, Document, Fill, Frame, FrameKind, Issue, Length, Media, Object,
+    Orientation, Pattern, Rect, Shape, ShapeKind, Text,
 };
 
 #[derive(Debug, Error, Diagnostic)]
@@ -46,6 +46,16 @@ impl Document {
         media: &Media,
         renderer: &mut TextRenderer,
     ) -> Result<LabelBitmap, RenderError> {
+        self.render_at(media, 1, renderer)
+    }
+
+    /// [`Document::render`], where `media` is `fine` times as fine as the printer.
+    fn render_at(
+        &self,
+        media: &Media,
+        fine: u16,
+        renderer: &mut TextRenderer,
+    ) -> Result<LabelBitmap, RenderError> {
         if let Some(issue) = self
             .validate(None)
             .into_iter()
@@ -53,12 +63,9 @@ impl Document {
         {
             return Err(issue.into());
         }
-        let rendered = render_document(
-            &self.to_ptouch(media),
-            media.printable_dots,
-            media.dpi,
-            renderer,
-        )?;
+        let mut document = self.to_ptouch(media);
+        self.draw_codes(&mut document, media, fine, renderer)?;
+        let rendered = render_document(&document, media.printable_dots, media.dpi, renderer)?;
         // The engine extends the label to hold what overflows its end. The label
         // has a fixed length, so the excess is cut off.
         let length = self.length.dots(media.dpi).max(1) as u32;
@@ -88,7 +95,7 @@ impl Document {
             ..*media
         };
         Ok(self
-            .render(&fine, renderer)?
+            .render_at(&fine, 2, renderer)?
             .downsample_vertical_2x(media.printable_dots))
     }
 
@@ -132,6 +139,12 @@ impl Document {
         let layer = match content {
             Content::Shape(shape) => shape_style(*shape).raster(width, height, dpi),
             Content::Frame(frame) => frame_style(*frame).raster(width, height, dpi),
+            // A code is read against a blank background.
+            Content::Code(_) => {
+                let mut area = LabelBitmap::new(width, height);
+                (0..height).for_each(|y| (0..width).for_each(|x| area.set_pixel(x, y, true)));
+                return Some(area);
+            }
             Content::Text(_) | Content::Image(_) | Content::Line(_) => return None,
         };
         layer.ok()?.coverage
@@ -167,6 +180,45 @@ impl Document {
                 .map(|object| LabelElement::Object(self.element(object, media)))
                 .collect(),
         }
+    }
+
+    /// Put the dots of each code in its place. The engine would draw them at
+    /// the resolution asked: twice as fine, a module could take an odd number
+    /// of rows, which joining the rows in pairs deforms. So each is drawn for
+    /// the printer and enlarged.
+    fn draw_codes(
+        &self,
+        document: &mut LabelDocument,
+        media: &Media,
+        fine: u16,
+        renderer: &mut TextRenderer,
+    ) -> Result<(), RenderError> {
+        let dpi = media.dpi / fine;
+        for (object, element) in self.objects().iter().zip(&mut document.elements) {
+            let (Content::Code(code), LabelElement::Object(element)) = (&object.content, element)
+            else {
+                continue;
+            };
+            let Some(box_) = &mut element.content_box else {
+                continue;
+            };
+            let (width, height) = (
+                object.frame.width.dots(dpi).max(1) as u32,
+                object.frame.height.dots(dpi).max(1) as u32,
+            );
+            // Across the tape, the box starts on a row of the printer, so that
+            // enlarged rows are joined as they were.
+            let turned = matches!(element.rotation as u16, 90 | 270);
+            let across = if turned { width } else { height };
+            let ppm = f64::from(dpi) / 25.4;
+            let printable = f64::from(media.printable_dots / u32::from(fine));
+            let top = (printable / 2.0 + box_.offset_y_mm * ppm - f64::from(across) / 2.0).round();
+            box_.offset_y_mm = (top + f64::from(across) / 2.0 - printable / 2.0) / ppm;
+            box_.width_mm = f64::from(width) / ppm;
+            box_.height_mm = f64::from(height) / ppm;
+            element.content = picture(code, width, height, u32::from(fine), renderer)?;
+        }
+        Ok(())
     }
 
     fn element(&self, object: &Object, media: &Media) -> LabelObject {
@@ -247,7 +299,38 @@ fn content(content: &Content, height: Length, dpi: u16) -> ObjectContent {
         Content::Frame(frame) => ObjectContent::Frame {
             style: frame_style(*frame),
         },
+        // Replaced by `draw_codes`, which needs the size in dots.
+        Content::Code(_) => ObjectContent::Padding,
     }
+}
+
+/// The dots of a code as an image, each dot made `fine` dots wide and high.
+fn picture(
+    code: &Code,
+    width: u32,
+    height: u32,
+    fine: u32,
+    renderer: &mut TextRenderer,
+) -> Result<ObjectContent, RenderError> {
+    let dots = code.dots(width, height, renderer)?;
+    let (mut ink, mut paper) = (
+        LabelBitmap::new(width * fine, height * fine),
+        LabelBitmap::new(width * fine, height * fine),
+    );
+    for y in 0..height * fine {
+        for x in 0..width * fine {
+            ink.set_pixel(x, y, dots.get_pixel(x / fine, y / fine));
+            paper.set_pixel(x, y, true);
+        }
+    }
+    Ok(ObjectContent::Image {
+        path: None,
+        image_data: Vec::new(),
+        bitmap: Some(ink),
+        preserve_alpha: true,
+        coverage: Some(Box::new(paper)),
+        tone: Default::default(),
+    })
 }
 
 fn shape_style(shape: Shape) -> ShapeStyle {
@@ -355,7 +438,7 @@ mod tests {
 
     use super::*;
     use crate::document::tests::{mm, rect, text};
-    use crate::document::{FontSize, Image, Line, Rotation};
+    use crate::document::{Code, FontSize, Image, Line, Rotation, Symbology};
 
     /// A black square as SVG: no fixture file, and no font to depend on.
     fn black_square() -> Content {
@@ -523,6 +606,120 @@ mod tests {
 
         assert!(bitmap.get_pixel(10, 34));
         assert!(!bitmap.get_pixel(40, 34));
+    }
+
+    /// What a scanner reads on the dots of a label.
+    fn scanned(bitmap: &LabelBitmap, format: rxing::BarcodeFormat) -> String {
+        // Each dot enlarged, with blank tape around the label, as a camera sees it.
+        const SCALE: u32 = 3;
+        const BLANK: u32 = 40;
+        let (width, height) = (
+            bitmap.width() * SCALE + 2 * BLANK,
+            bitmap.height() * SCALE + 2 * BLANK,
+        );
+        let mut luma = vec![255; (width * height) as usize];
+        for y in 0..bitmap.height() * SCALE {
+            for x in 0..bitmap.width() * SCALE {
+                if bitmap.get_pixel(x / SCALE, y / SCALE) {
+                    luma[((y + BLANK) * width + x + BLANK) as usize] = 0;
+                }
+            }
+        }
+        let mut hints = rxing::DecodeHints {
+            TryHarder: Some(true),
+            ..Default::default()
+        };
+        let found = rxing::helpers::detect_in_luma_with_hints(
+            luma,
+            width,
+            height,
+            Some(format),
+            &mut hints,
+        );
+        found.expect("the code is read").getText().to_owned()
+    }
+
+    #[rstest]
+    #[case::qr(Symbology::QrCode, rxing::BarcodeFormat::QR_CODE, "P-Touch")]
+    #[case::data_matrix(Symbology::DataMatrix, rxing::BarcodeFormat::DATA_MATRIX, "P-Touch")]
+    #[case::code_128(Symbology::Code128, rxing::BarcodeFormat::CODE_128, "123456")]
+    #[case::code_39(Symbology::Code39, rxing::BarcodeFormat::CODE_39, "PTOUCH")]
+    #[case::code_93(Symbology::Code93, rxing::BarcodeFormat::CODE_93, "PTOUCH")]
+    #[case::ean_13(Symbology::Ean13, rxing::BarcodeFormat::EAN_13, "4977766700016")]
+    #[case::ean_8(Symbology::Ean8, rxing::BarcodeFormat::EAN_8, "12345670")]
+    #[case::upc_a(Symbology::UpcA, rxing::BarcodeFormat::UPC_A, "012345678905")]
+    #[case::itf(Symbology::Itf, rxing::BarcodeFormat::ITF, "12345678")]
+    #[case::codabar(Symbology::Codabar, rxing::BarcodeFormat::CODABAR, "123456")]
+    fn a_printed_code_is_read_back(
+        #[case] symbology: Symbology,
+        #[case] format: rxing::BarcodeFormat,
+        #[case] expected: &str,
+    ) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        let width = if symbology.two_dimensional() { 70 } else { 300 };
+        document.add(frame(20, 0, width, 70), Content::Code(Code::new(symbology)));
+        assert_eq!(document.validate(None), []);
+
+        let bitmap = render(&document);
+
+        assert_eq!(scanned(&bitmap, format), expected);
+    }
+
+    #[rstest]
+    #[case::qr(Symbology::QrCode, 3, 0)]
+    #[case::data_matrix(Symbology::DataMatrix, 6, 0)]
+    #[case::bars_with_text(Symbology::Code128, 1, 0)]
+    #[case::turned(Symbology::Code128, 0, 90)]
+    #[case::upside_down(Symbology::Ean8, 3, 180)]
+    fn high_resolution_keeps_the_modules_of_a_code(
+        #[case] symbology: Symbology,
+        #[case] top: u32,
+        #[case] degrees: i32,
+    ) {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        // A box that is not a whole number of modules, nor on a whole dot.
+        let width = match (degrees, symbology.two_dimensional()) {
+            (90, _) => 201,
+            (_, true) => 65,
+            (_, false) => 205,
+        };
+        // Turned a quarter, its width is across the tape, and overflows it.
+        let box_ = Rect::new(mm(5.03), media().edge() + dots(top), dots(width), dots(65));
+        let id = document.add(box_, Content::Code(Code::new(symbology)));
+        document.object_mut(id).expect("added").rotation = Rotation::from(degrees);
+        let standard = render(&document);
+
+        let fine = document
+            .render_high_resolution(&media(), &mut TextRenderer::new())
+            .expect("renders");
+
+        let [left, top, right, bottom] = ink(&standard).expect("ink");
+        let [fine_left, fine_top, fine_right, fine_bottom] = ink(&fine).expect("ink");
+        assert_eq!((fine_top, fine_bottom), (top, bottom));
+        assert!(fine_left.abs_diff(left * 2) <= 1 && fine_right.abs_diff(right * 2) <= 2);
+        for y in top..bottom {
+            for x in left..right {
+                let column = fine_left + (x - left) * 2;
+                let both = (fine.get_pixel(column, y), fine.get_pixel(column + 1, y));
+                let one = standard.get_pixel(x, y);
+                assert_eq!(both, (one, one), "at {x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_code_hides_what_is_behind_it() {
+        let mut document = Document::new(mm(12.0), mm(50.0));
+        document.add(frame(0, 0, 70, 70), black_square());
+        document.add(
+            frame(0, 0, 70, 70),
+            Content::Code(Code::new(Symbology::QrCode)),
+        );
+
+        let bitmap = render(&document);
+
+        // The blank zone at the corner of the box.
+        assert!(!bitmap.get_pixel(1, 1));
     }
 
     #[test]

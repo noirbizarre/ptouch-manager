@@ -87,8 +87,8 @@ mod tests {
     use super::*;
     use crate::document::tests::{mm, rect, text};
     use crate::document::{
-        Content, Fill, Frame, FrameKind, Image, Length, Line, Orientation, Pattern, Rotation,
-        Shape, ShapeKind,
+        Code, Content, Correction, Fill, Frame, FrameKind, Image, Length, Line, Orientation,
+        Pattern, Rotation, Shape, ShapeKind, Symbology,
     };
 
     fn label() -> Document {
@@ -152,6 +152,28 @@ mod tests {
 
         assert_eq!(Document::from_json(&json).expect("readable"), document);
         assert!(json.contains(r#""style": "pearl_border""#));
+    }
+
+    #[test]
+    fn codes_are_read_back_as_they_were_written() {
+        let mut document = label();
+        for symbology in Symbology::ALL {
+            document.add(
+                rect(1.0, 1.0, 20.0, 8.0),
+                Content::Code(Code {
+                    quiet_zone: false,
+                    check_digit: true,
+                    bearer_bars: true,
+                    correction: Correction::High,
+                    ..Code::new(symbology)
+                }),
+            );
+        }
+
+        let json = document.to_json().expect("serializable");
+
+        assert_eq!(Document::from_json(&json).expect("readable"), document);
+        assert!(json.contains(r#""symbology": "data_matrix""#));
     }
 
     #[test]
