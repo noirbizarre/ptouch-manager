@@ -2,9 +2,11 @@
 Type=Application
 Name=P-Touch Manager
 Comment=GTK4/LibAdwaita UI for Brother P-Touch printers
+Comment[fr]=Interface GTK4/LibAdwaita pour les imprimantes Brother P-Touch
 Exec=ptouch-manager %f
 Icon=printer
 MimeType=application/x-ptouch-manager-label;
 Terminal=false
 Categories=GTK;Utility;Printing;
 Keywords=ptouch;brother;label;
+Keywords[fr]=ptouch;brother;étiquette;

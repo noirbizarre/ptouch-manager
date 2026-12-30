@@ -167,18 +167,37 @@ pub(super) fn build(editor: &Store<Editor>) -> Group {
     ]
     .into_iter()
     .map(|(title, buttons)| {
-        let row = adw::ActionRow::builder().title(title).build();
+        // The buttons go under the title: beside it, longer words than the
+        // English ones leave it a single letter of width.
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_top(8)
+            .margin_bottom(8)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        content.append(&gtk::Label::builder().label(&title).xalign(0.0).build());
+        let line = gtk::Box::builder()
+            .spacing(6)
+            .halign(gtk::Align::End)
+            .build();
         for (label, name, action) in &buttons {
             let button = gtk::Button::builder()
                 .label(label)
                 .action_name(format!("win.{action}"))
-                .valign(gtk::Align::Center)
                 .css_classes(["flat"])
                 .build();
             // "Above" alone does not say what it does.
             button.update_property(&[gtk::accessible::Property::Label(name)]);
-            row.add_suffix(&button);
+            line.append(&button);
         }
+        content.append(&line);
+        let row = adw::PreferencesRow::builder()
+            .title(title)
+            .activatable(false)
+            .child(&content)
+            .build();
         cell.add(&row);
         row
     })
