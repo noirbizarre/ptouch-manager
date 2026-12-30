@@ -17,9 +17,96 @@ impl Document {
     /// Bring back what follows: to call after every change.
     pub(crate) fn settle(&mut self) {
         if self.auto_length {
+            self.fit_texts();
             self.fit_length();
         }
         self.fit_frames();
+    }
+
+    /// Whether the side of an object that lies along the tape is set by its
+    /// text: `Some(true)` for its width, `Some(false)` for its height. `None`
+    /// for what keeps the size it is given.
+    pub(crate) fn text_side(&self, object: &Object) -> Option<bool> {
+        if !self.auto_length || !matches!(object.content, Content::Text(_)) {
+            return None;
+        }
+        let vertical = self.orientation == Orientation::Vertical;
+        match object.rotation.degrees() % 180 {
+            0 => Some(!vertical),
+            90 => Some(vertical),
+            // Slanted, neither side lies along the tape.
+            _ => None,
+        }
+    }
+
+    /// Make the box of each text as long as its ink, its letters keeping their
+    /// size.
+    fn fit_texts(&mut self) {
+        let fitted: Vec<_> = self
+            .objects
+            .iter()
+            .map(|object| self.fitted_text(object))
+            .collect();
+        for (object, frame) in self.objects.iter_mut().zip(fitted) {
+            if let Some(frame) = frame {
+                object.frame = frame;
+            }
+        }
+    }
+
+    fn fitted_text(&self, object: &Object) -> Option<Rect> {
+        let wide = self.text_side(object)?;
+        let Content::Text(text) = &object.content else {
+            return None;
+        };
+        let mut frame = object.frame;
+        let (fixed, old) = if wide {
+            (frame.height, frame.width)
+        } else {
+            (frame.width, frame.height)
+        };
+        let new = Self::text_extent(text, fixed, wide)?;
+        if wide {
+            frame.width = new;
+        } else {
+            frame.height = new;
+        }
+        // Turned by a quarter, the box turns around its centre: the area it
+        // covers is kept starting at the same place, and centred across.
+        if object.rotation.degrees() % 180 == 90 {
+            let half = (new - old).half();
+            if self.orientation == Orientation::Vertical {
+                (frame.x, frame.y) = (frame.x - half, frame.y + half);
+            } else {
+                (frame.x, frame.y) = (frame.x + half, frame.y - half);
+            }
+        }
+        Some(frame)
+    }
+
+    /// The box a new object takes: that of a text is already as long as its
+    /// ink, around the same centre.
+    pub(crate) fn fit_new(&self, frame: Rect, content: &Content) -> Rect {
+        if !self.auto_length {
+            return frame;
+        }
+        let Content::Text(text) = content else {
+            return frame;
+        };
+        let wide = self.orientation == Orientation::Horizontal;
+        let fixed = if wide { frame.height } else { frame.width };
+        let Some(new) = Self::text_extent(text, fixed, wide) else {
+            return frame;
+        };
+        let mut fitted = frame;
+        if wide {
+            fitted.x = frame.x + (frame.width - new).half();
+            fitted.width = new;
+        } else {
+            fitted.y = frame.y + (frame.height - new).half();
+            fitted.height = new;
+        }
+        fitted
     }
 
     /// Make the label as long as its content and the margins at both ends, and
@@ -131,12 +218,12 @@ fn inset(frame: Frame) -> Length {
 
 #[cfg(test)]
 mod tests {
+    use ptouch_render::text::TextRenderer;
     use rstest::rstest;
 
     use super::*;
-    use crate::document::Line;
-    use crate::document::Margins;
     use crate::document::tests::{mm, rect, text};
+    use crate::document::{FontSize, Line, Margins, Media, Text};
 
     /// An object that keeps the size it is given.
     fn plain() -> Content {
@@ -280,5 +367,137 @@ mod tests {
         };
         assert!(along(room).0 >= mm(45.0));
         assert_eq!(along(room).1, along(area).1);
+    }
+
+    fn text_label(orientation: Orientation, content: &str, size: Option<f64>) -> Document {
+        let mut document = label(orientation);
+        let content = Content::Text(Text {
+            content: content.into(),
+            size: size.map(FontSize::from_points),
+            ..Text::default()
+        });
+        document.add(rect(2.0, 2.0, 8.0, 8.0), content);
+        document.settle();
+        document
+    }
+
+    fn only(document: &Document) -> Rect {
+        document.objects()[0].frame
+    }
+
+    #[rstest]
+    #[case::fitted_to_the_tape(None)]
+    #[case::of_a_chosen_size(Some(12.0))]
+    fn a_longer_text_makes_a_longer_label(#[case] size: Option<f64>) {
+        let short = text_label(Orientation::Horizontal, "Port", size);
+        let long = text_label(Orientation::Horizontal, "Port 1 to the switch", size);
+
+        assert!(long.length > short.length);
+        // The box keeps its height, so the letters keep their size.
+        assert_eq!(only(&long).height, mm(8.0));
+        assert_eq!(long.length, only(&long).width + mm(5.0));
+    }
+
+    #[rstest]
+    #[case::fitted_to_the_tape(None)]
+    #[case::of_a_chosen_size(Some(12.0))]
+    fn measuring_again_changes_nothing(#[case] size: Option<f64>) {
+        let mut document = text_label(Orientation::Horizontal, "Port 1", size);
+        let settled = document.clone();
+
+        document.settle();
+
+        assert_eq!(document, settled);
+    }
+
+    #[test]
+    fn more_lines_make_a_longer_vertical_label() {
+        let one = text_label(Orientation::Vertical, "Port", Some(8.0));
+        let two = text_label(Orientation::Vertical, "Port\nTwo", Some(8.0));
+
+        assert!(two.length > one.length);
+        assert_eq!(only(&two).width, mm(8.0));
+    }
+
+    #[test]
+    fn a_text_turned_a_quarter_grows_along_the_tape_with_its_lines() {
+        let mut document = label(Orientation::Horizontal);
+        let content = Content::Text(Text {
+            content: "Port\nTwo\nThree".into(),
+            size: Some(FontSize::from_points(8.0)),
+            ..Text::default()
+        });
+        let id = document.add(rect(2.0, 2.0, 8.0, 8.0), content);
+        document.object_mut(id).unwrap().rotation = Rotation::from(90);
+
+        document.settle();
+
+        let bounds = document.objects()[0].bounds();
+        assert_eq!(bounds.height, mm(8.0));
+        assert_eq!(bounds.y, mm(2.0));
+        assert_eq!(bounds.x, mm(2.0));
+        // Three lines of 8 points.
+        assert!(bounds.width > mm(6.0));
+    }
+
+    #[test]
+    fn a_slanted_text_keeps_its_box() {
+        let mut document = label(Orientation::Horizontal);
+        let id = document.add(rect(2.0, 2.0, 8.0, 4.0), text("Port 1"));
+        document.object_mut(id).unwrap().rotation = Rotation::from(45);
+
+        document.settle();
+
+        assert_eq!(only(&document).width, mm(8.0));
+        assert_eq!(only(&document).height, mm(4.0));
+    }
+
+    #[test]
+    fn an_empty_text_keeps_its_box() {
+        let document = text_label(Orientation::Horizontal, "  ", None);
+
+        assert_eq!(only(&document).width, mm(8.0));
+    }
+
+    #[rstest]
+    #[case::horizontal(Orientation::Horizontal)]
+    #[case::vertical(Orientation::Vertical)]
+    fn the_printed_label_has_the_length_shown_and_all_the_ink(#[case] orientation: Orientation) {
+        let media = Media::tze(12).expect("a known tape");
+        let mut document = text_label(orientation, "Port 1 gjy", Some(8.0));
+        document.margins = Margins {
+            top: media.edge(),
+            right: media.edge(),
+            bottom: media.edge(),
+            left: media.edge(),
+        };
+        document.settle();
+        let mut renderer = TextRenderer::new();
+        let ink = |document: &Document, renderer: &mut TextRenderer| {
+            let dots = document.render(&media, renderer).expect("drawn");
+            let black = (0..dots.height())
+                .flat_map(|y| (0..dots.width()).map(move |x| (x, y)))
+                .filter(|&(x, y)| dots.get_pixel(x, y))
+                .count();
+            (dots.width(), black)
+        };
+
+        let (width, black) = ink(&document, &mut renderer);
+        let shown = document.length.dots(media.dpi) as u32;
+        // The same objects on a label with room to spare.
+        document.auto_length = false;
+        document.length = document.length + mm(20.0);
+        let (_, whole) = ink(&document, &mut renderer);
+        let high = {
+            document.length = document.length - mm(20.0);
+            let dots = document.render_high_resolution(&media, &mut renderer);
+            dots.expect("drawn").width()
+        };
+
+        assert_eq!(width, shown);
+        assert!(black > 0);
+        // Centred on a longer label, a dot may round the other way.
+        assert!(black.abs_diff(whole) * 50 < whole, "{black} of {whole}");
+        assert_eq!(high, document.length.dots(media.dpi * 2) as u32);
     }
 }

@@ -252,7 +252,8 @@ pub(super) fn fitted(proportions: f64, width: Length, height: Length) -> (Length
 
 /// Put an object in front and return its id, moved aside if it would hide one.
 /// It moves down only while that keeps it inside the margins.
-fn place(document: &mut Document, mut frame: Rect, content: Content) -> ObjectId {
+fn place(document: &mut Document, frame: Rect, content: Content) -> ObjectId {
+    let mut frame = document.fit_new(frame, &content);
     let bottom = document.room().bottom();
     while document
         .objects()

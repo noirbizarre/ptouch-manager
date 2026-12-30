@@ -295,12 +295,15 @@ fn new_label(printers: &Printers) -> Document {
     let media = installed
         .and_then(|tape| Media::tze(tape.width_mm))
         .or_else(|| Media::tze(DEFAULT_TAPE_MM));
-    match media {
+    let mut document = match media {
         Some(media) => Document::for_media(&media, DEFAULT_LENGTH),
         // Only reachable if the default tape left the table of ptouch-core,
         // which a test notices.
         None => Document::new(Length::from_mm(f64::from(DEFAULT_TAPE_MM)), DEFAULT_LENGTH),
-    }
+    };
+    // How long the content is, is rarely known beforehand.
+    document.auto_length = true;
+    document
 }
 
 /// The canvas, scrollable when zoomed, with the zoom buttons over it.
@@ -1255,6 +1258,8 @@ mod tests {
     #[gtk::test]
     fn an_object_outside_the_label_is_announced_and_can_be_printed() {
         let (_printers, open) = printable(12);
+        // A label that follows its content holds it wherever it is put.
+        open.0.inspector.label.follow.set_active(false);
         open.0.inspector.geometry.x.set_value(45.0);
 
         open.activate("print");
@@ -1918,6 +1923,8 @@ mod tests {
     #[gtk::test]
     fn the_geometry_fields_move_resize_and_rotate() {
         let open = with_text();
+        // Along the tape, a label that follows its content holds it in place.
+        open.0.inspector.label.follow.set_active(false);
         let fields = &open.0.inspector.geometry;
         let frame = || open.0.editing.snapshot().selected().cloned().expect("kept");
 
@@ -1979,9 +1986,13 @@ mod tests {
 
         assert!(document().auto_length);
         assert!(!fields.length.is_sensitive());
-        // The text of 20 mm and the margins of the label.
-        assert_eq!(document().length, mm(24.0));
-        assert!((fields.length.value() - 24.0).abs() < 1e-9);
+        // The text and the margins of the label.
+        let length = document().objects()[0].frame.width + mm(4.0);
+        assert_eq!(document().length, length);
+        assert!((fields.length.value() - length.mm()).abs() < 0.05);
+        // The text sets its width, not its height.
+        assert!(!open.0.inspector.geometry.width.is_sensitive());
+        assert!(open.0.inspector.geometry.height.is_sensitive());
     }
 
     #[gtk::test]
@@ -1990,6 +2001,7 @@ mod tests {
         let problems = &open.0.inspector.problems;
         assert!(!problems.group.is_visible());
 
+        open.0.inspector.label.follow.set_active(false);
         open.0.inspector.geometry.x.set_value(45.0);
         open.0.editing.update(|editing| editing.select(None));
 
@@ -2097,6 +2109,8 @@ mod tests {
     #[gtk::test]
     fn the_inspector_follows_the_keyboard_on_the_canvas() {
         let open = with_text();
+        // Along the tape, a label that follows its content holds it in place.
+        open.0.inspector.label.follow.set_active(false);
         let fields = &open.0.inspector.geometry;
         let before = fields.x.value();
         let press = |key| open.0.canvas.key(key, gtk::gdk::ModifierType::empty());
