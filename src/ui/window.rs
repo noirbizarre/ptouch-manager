@@ -78,6 +78,9 @@ pub(super) fn build(app: &adw::Application, backend: Arc<dyn Backend>) -> Editor
         .content(&areas)
         .sidebar(&inspector.root)
         .sidebar_position(gtk::PackType::End)
+        // A share of a medium window is so narrow that the titles of the
+        // properties are written one letter per line.
+        .min_sidebar_width(280.0)
         .build();
     // Both directions: a swipe or Escape also closes the sidebar, and the
     // button must not stay pressed when that happens.

@@ -57,6 +57,11 @@ ptouch-manager port.ptlabel # open a label
 | `Ctrl+W` | Close the window |
 | `Ctrl+Q` | Quit |
 
+## Languages
+
+The application follows the language of the desktop. It is available in English
+and French, and stays in English for other languages. There is no setting for it.
+
 ## Label files
 
 A label is saved in a `.ptlabel` file. Its images are inside the file, so the

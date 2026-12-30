@@ -8,6 +8,8 @@ extend-exclude = [
   "tests/snapshots/**",
   # Documentation build output.
   "site/**",
+  # Translations are not English.
+  "i18n/fr/**",
 ]
 
 [default.extend-words]

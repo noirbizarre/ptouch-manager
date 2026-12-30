@@ -2,6 +2,7 @@
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-ptouch-manager-label">
     <comment>P-Touch Manager label</comment>
+    <comment xml:lang="fr">Étiquette P-Touch Manager</comment>
     <sub-class-of type="application/json"/>
     <glob pattern="*.ptlabel"/>
   </mime-type>

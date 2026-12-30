@@ -102,7 +102,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::english("en-US", "Printer", "2 labels printed")]
+    #[case::french("fr-FR", "Imprimante", "2 étiquettes imprimées")]
     #[case::untranslated("eo", "Printer", "2 labels printed")]
     fn the_requested_language_is_followed(
         #[case] language: &str,
