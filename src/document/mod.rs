@@ -9,6 +9,7 @@
 
 mod code;
 mod file;
+mod fit;
 mod format;
 mod load;
 mod media;
@@ -84,6 +85,9 @@ pub(crate) struct Document {
     #[serde(default)]
     pub(crate) margins: Margins,
     pub(crate) background: Color,
+    /// Whether the length follows the content.
+    #[serde(default)]
+    pub(crate) auto_length: bool,
     /// Back to front.
     objects: Vec<Object>,
 }
@@ -96,6 +100,7 @@ impl Document {
             orientation: Orientation::default(),
             margins: Margins::default(),
             background: Color::WHITE,
+            auto_length: false,
             objects: Vec::new(),
         }
     }
@@ -199,21 +204,6 @@ impl Document {
             width - margins.left - margins.right,
             height - margins.top - margins.bottom,
         )
-    }
-
-    /// Put the frames that follow the label back around it.
-    pub(crate) fn fit_frames(&mut self) {
-        let area = self.content_area();
-        // Margins that leave no room are a problem of their own.
-        if area.width <= Length::ZERO || area.height <= Length::ZERO {
-            return;
-        }
-        for object in &mut self.objects {
-            if matches!(object.content, Content::Frame(Frame { follow: true, .. })) {
-                object.frame = area;
-                object.rotation = Rotation::default();
-            }
-        }
     }
 
     fn index(&self, id: ObjectId) -> Option<usize> {

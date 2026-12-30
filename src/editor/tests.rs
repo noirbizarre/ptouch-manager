@@ -991,3 +991,92 @@ fn typing_in_two_cells_makes_two_steps() {
     assert_eq!(table.cell_at(0, 0).expect("a cell").text, "A");
     assert_eq!(table.cell_at(0, 1).expect("a cell").text, "");
 }
+
+/// A new label that follows its content.
+fn following_editor() -> Editor {
+    let mut editor = editor();
+    editor.set_auto_length(true);
+    editor
+}
+
+fn length(editor: &Editor) -> Length {
+    editor.document().expect("open").length
+}
+
+#[test]
+fn a_following_label_takes_the_length_of_its_content() {
+    let mut editor = following_editor();
+
+    editor.add_text();
+
+    // The text and the margins of 2 mm at both ends.
+    assert_eq!(length(&editor), mm(24.0));
+    assert_eq!(frame(&editor).x, mm(2.0));
+}
+
+#[test]
+fn undo_brings_back_the_length_with_what_changed_it() {
+    let mut editor = following_editor();
+
+    editor.add_text();
+    editor.undo();
+
+    assert_eq!(length(&editor), mm(50.0));
+}
+
+#[test]
+fn a_new_object_is_not_limited_by_a_short_label() {
+    let mut editor = following_editor();
+    editor.add_shape(ShapeKind::Rectangle);
+    assert_eq!(length(&editor), mm(12.0));
+
+    editor.add_code(Symbology::Code128);
+
+    assert_eq!(frame(&editor).width, mm(30.0));
+    assert_eq!(length(&editor), mm(34.0));
+}
+
+#[test]
+fn the_length_changes_when_a_drag_ends_not_during_it() {
+    let mut editor = following_editor();
+    editor.add_shape(ShapeKind::Rectangle);
+    editor.add_text();
+    let before = length(&editor);
+    let from = middle(&editor);
+
+    editor.press(view(), from);
+    editor.drag(view(), 100.0, 0.0, false);
+    assert_eq!(length(&editor), before);
+    editor.release();
+
+    assert!(length(&editor) > before);
+    editor.undo();
+    assert_eq!(length(&editor), before);
+}
+
+#[test]
+fn a_label_that_no_longer_follows_keeps_its_length() {
+    let mut editor = following_editor();
+    editor.add_text();
+
+    editor.set_auto_length(false);
+    editor.delete();
+
+    assert_eq!(length(&editor), mm(24.0));
+}
+
+#[test]
+fn opening_a_label_settles_its_length_without_a_change_to_save() {
+    let mut document = Document::new(mm(12.0), mm(50.0));
+    document.auto_length = true;
+    document.add(
+        Rect::new(mm(5.0), mm(2.0), mm(10.0), mm(4.0)),
+        Content::Text(Text::default()),
+    );
+    let mut editor = Editor::default();
+
+    editor.open(document);
+
+    assert_eq!(length(&editor), mm(10.0));
+    assert!(!editor.modified());
+}

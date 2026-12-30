@@ -81,6 +81,11 @@ impl Editor {
         self.change(Some((None, "length")), |document| document.length = length);
     }
 
+    /// Choose between a fixed length and one that follows the content.
+    pub(crate) fn set_auto_length(&mut self, follows: bool) {
+        self.change(None, |document| document.auto_length = follows);
+    }
+
     pub(crate) fn set_margin(&mut self, side: Side, value: Length) {
         self.change(Some((None, side.key())), |document| {
             let margins = &mut document.margins;

@@ -253,7 +253,7 @@ pub(super) fn fitted(proportions: f64, width: Length, height: Length) -> (Length
 /// Put an object in front and return its id, moved aside if it would hide one.
 /// It moves down only while that keeps it inside the margins.
 fn place(document: &mut Document, mut frame: Rect, content: Content) -> ObjectId {
-    let bottom = document.content_area().bottom();
+    let bottom = document.room().bottom();
     while document
         .objects()
         .iter()
@@ -272,7 +272,7 @@ impl Editor {
     pub(crate) fn add_text(&mut self) {
         let mut added = None;
         self.change(None, |document| {
-            let room = document.content_area();
+            let room = document.room();
             let width = NEW_TEXT_WIDTH.min(room.width).max(CASCADE);
             // On a vertical label the room is tall: a line of text is not.
             let height = room.height.min(width).max(CASCADE);
@@ -362,7 +362,7 @@ impl Editor {
     fn add(&mut self, content: Content, size: impl FnOnce(Rect) -> (Length, Length)) {
         let mut added = None;
         self.change(None, |document| {
-            let room = document.content_area();
+            let room = document.room();
             let (width, height) = size(room);
             added = Some(place(document, centred(room, width, height), content));
         });
@@ -381,7 +381,7 @@ impl Editor {
     pub(crate) fn add_image(&mut self, loaded: Loaded) {
         let mut added = None;
         self.change(None, |document| {
-            let room = document.content_area();
+            let room = document.room();
             let (width, height) = fitted(loaded.proportions, room.width, room.height);
             let frame = centred(room, width, height);
             added = Some(place(document, frame, Content::Image(loaded.image)));
@@ -395,7 +395,7 @@ impl Editor {
             return;
         };
         self.change(None, |document| {
-            let room = document.content_area();
+            let room = document.room();
             let Some(object) = document.object_mut(id) else {
                 return;
             };
@@ -553,7 +553,7 @@ impl Editor {
         if !self.can_change_table(command) {
             return;
         }
-        let Some(room) = self.document.as_ref().map(Document::content_area) else {
+        let Some(room) = self.document.as_ref().map(Document::room) else {
             return;
         };
         let cell = match (self.selected(), self.cell) {

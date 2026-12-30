@@ -264,6 +264,7 @@ replace-image-file-mnemonic = _Remplacer…
 
 label = Étiquette
 tape-width = Largeur du ruban
+length-follows-content = Suivre le contenu
 orientation = Orientation
 orientation-horizontal = Horizontale
 orientation-vertical = Verticale

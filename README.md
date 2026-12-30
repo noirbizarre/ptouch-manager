@@ -98,6 +98,14 @@ they set the width of its column and the height of its row, insert or delete
 rows and columns, and merge or split cells. All the texts have one size, the
 largest with which each fits its cell, unless you set it.
 
+## Label length
+
+A label has a fixed length, or follows its content: turn on **Follow the
+Content** in the properties of the label. It then holds its content with the
+margins at both ends, from 4.4 mm to 1000 mm, and the content moves to stay
+between them. A frame that follows the label surrounds the content. The length is
+recomputed at the end of a drag, and an empty label keeps its length.
+
 ## Label canvas
 
 Click an object to select it, drag it to move it, and drag a handle to resize it.
